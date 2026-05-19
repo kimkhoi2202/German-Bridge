@@ -407,7 +407,7 @@ describe("seatPos", () => {
     expect(trickCardByAltText("2 Spades of playing card")).toHaveClass("current-winner");
   });
 
-  it("flags a landing impact when a new card beats an existing king-or-higher winner", () => {
+  it("flags a landing impact when a new same-suit card beats an existing king-or-higher winner", () => {
     const previous = [trickPlay(1, kingHearts, 0)];
     const aceHearts = { r: "A", s: "h", d: 0, key: "Ah-0-test" } satisfies Card;
     const current = [...previous, trickPlay(2, aceHearts, 1)];
@@ -422,9 +422,18 @@ describe("seatPos", () => {
     expect(shouldShowLandingImpact(previous, current, current[1].playKey, "s")).toBe(false);
   });
 
-  it("flags a landing impact when trump beats a king-or-higher lead winner", () => {
+  it("does not flag a landing impact when a low trump cuts a king-or-higher lead winner", () => {
     const previous = [trickPlay(1, aceClubs, 0)];
     const current = [...previous, trickPlay(2, twoSpades, 1)];
+
+    expect(shouldShowLandingImpact(previous, current, current[1].playKey, "s")).toBe(false);
+  });
+
+  it("flags a landing impact when a trump ace beats a trump king winner", () => {
+    const kingSpades = { r: "K", s: "s", d: 0, key: "Ks-0-impact" } satisfies Card;
+    const aceSpadesImpact = { r: "A", s: "s", d: 1, key: "As-1-impact" } satisfies Card;
+    const previous = [trickPlay(1, kingSpades, 0)];
+    const current = [...previous, trickPlay(2, aceSpadesImpact, 1)];
 
     expect(shouldShowLandingImpact(previous, current, current[1].playKey, "s")).toBe(true);
   });

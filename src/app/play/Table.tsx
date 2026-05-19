@@ -190,6 +190,12 @@ export function initialVisibleCardsForNewTrick(args: {
   return 0;
 }
 
+function trickDominanceTier(card: Card, leadSuit: Suit, trumpSuit: Suit | null) {
+  if (trumpSuit != null && card.s === trumpSuit) return 2;
+  if (card.s === leadSuit) return 1;
+  return 0;
+}
+
 export function shouldShowLandingImpact(
   previousPlays: readonly CurrentTrickPlay[],
   currentPlays: readonly CurrentTrickPlay[],
@@ -205,7 +211,17 @@ export function shouldShowLandingImpact(
   if (rankVal(previousWinner.card.r) < LANDING_IMPACT_MIN_RANK) return false;
 
   const currentWinner = resolveTrick(currentPlays, leadSuit, trumpSuit) as CurrentTrickPlay;
-  return currentWinner.playKey === candidatePlayKey && previousWinner.playKey !== candidatePlayKey;
+  if (currentWinner.playKey !== candidatePlayKey || previousWinner.playKey === candidatePlayKey) {
+    return false;
+  }
+
+  const candidatePlay = currentPlays.find((play) => play.playKey === candidatePlayKey);
+  if (!candidatePlay) return false;
+
+  return (
+    trickDominanceTier(candidatePlay.card, leadSuit, trumpSuit) ===
+    trickDominanceTier(previousWinner.card, leadSuit, trumpSuit)
+  );
 }
 
 export function Table() {
