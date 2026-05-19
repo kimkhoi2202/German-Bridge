@@ -46,7 +46,6 @@ type CardFlight = {
   fromY: number;
   trailX: number;
   trailY: number;
-  startScale: number;
   startRotate: number;
   duration: number;
   landingImpact: boolean;
@@ -637,7 +636,6 @@ export function TableView({
         fromY,
         trailX,
         trailY,
-        startScale: clickOrigin ? clamp(source.width / targetRect.width, 0.72, 1.08) : 0.76,
         startRotate,
         duration,
         landingImpact: shouldShowLandingImpact(
@@ -1240,6 +1238,10 @@ function flightTransform(x: number, y: number, rotate: number, scale: number) {
   return `translate3d(${x}px, ${y}px, 0) rotate(${rotate}deg) scale(${scale})`;
 }
 
+export function cardPlayFlightTransform(x: number, y: number, rotate: number) {
+  return `translate3d(${x}px, ${y}px, 0) rotate(${rotate}deg)`;
+}
+
 function CardFlightLayer({
   flights,
   onComplete,
@@ -1326,11 +1328,11 @@ function CardFlightSprite({
       }}
       initial={{
         opacity: 1,
-        transform: flightTransform(flight.fromX, flight.fromY, flight.startRotate, flight.startScale),
+        transform: cardPlayFlightTransform(flight.fromX, flight.fromY, flight.startRotate),
       }}
       animate={{
         opacity: 1,
-        transform: flightTransform(0, 0, 0, 1),
+        transform: cardPlayFlightTransform(0, 0, 0),
       }}
       exit={{ opacity: 0, transition: { duration: 0.04 } }}
       transition={{
@@ -1342,7 +1344,7 @@ function CardFlightSprite({
       <motion.div
         className="gb-card-flight-smear"
         style={{
-          transform: `translate3d(${flight.trailX}px, ${flight.trailY}px, 0) scale(1.01)`,
+          transform: `translate3d(${flight.trailX}px, ${flight.trailY}px, 0)`,
         }}
         initial={{
           opacity: 0.18,

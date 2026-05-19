@@ -5,6 +5,7 @@ import {
   LANDING_IMPACT_TOTAL_MS,
   cardFlightCompletionHoldMs,
   CARD_PLAY_SETTLE_PAUSE_MS,
+  cardPlayFlightTransform,
   initialVisibleCardsForNewTrick,
   shouldTriggerLandingImpactShake,
   shouldShowLandingImpact,
@@ -450,6 +451,13 @@ describe("seatPos", () => {
   it("only triggers the table shake for landing-impact card flights", () => {
     expect(shouldTriggerLandingImpactShake(true)).toBe(true);
     expect(shouldTriggerLandingImpactShake(false)).toBe(false);
+  });
+
+  it("keeps normal card-play flights at the same scale while moving and rotating", () => {
+    const transform = cardPlayFlightTransform(24, -36, 7);
+
+    expect(transform).toBe("translate3d(24px, -36px, 0) rotate(7deg)");
+    expect(transform).not.toContain("scale(");
   });
 
   it("starts a live new trick empty so caught-up bot cards reveal one at a time", () => {
