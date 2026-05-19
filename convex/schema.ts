@@ -66,6 +66,7 @@ export default defineSchema({
         v.literal("gemini"),
       ),
     ),
+    isRanked: v.optional(v.boolean()),
     sequence: v.number(),
     createdAt: v.number(),
     updatedAt: v.number(),
@@ -178,4 +179,43 @@ export default defineSchema({
     lastCompletedAt: v.optional(v.number()),
     updatedAt: v.number(),
   }).index("by_userId", ["userId"]),
+
+  playerRatings: defineTable({
+    userId: v.id("users"),
+    pool: v.string(),
+    rating: v.number(),
+    ratingDeviation: v.number(),
+    volatility: v.number(),
+    rankedGamesPlayed: v.number(),
+    lastUpdatedAt: v.number(),
+    createdAt: v.number(),
+  })
+    .index("by_userId_and_pool", ["userId", "pool"])
+    .index("by_pool_and_rating", ["pool", "rating"]),
+
+  ratingHistory: defineTable({
+    userId: v.id("users"),
+    gameId: v.id("games"),
+    pool: v.string(),
+    ratingBefore: v.number(),
+    ratingAfter: v.number(),
+    ratingDeviationBefore: v.number(),
+    ratingDeviationAfter: v.number(),
+    volatilityBefore: v.number(),
+    volatilityAfter: v.number(),
+    opponents: v.array(
+      v.object({
+        userId: v.id("users"),
+        rating: v.number(),
+        ratingDeviation: v.number(),
+        score: v.number(),
+      }),
+    ),
+    abandonmentPenalty: v.number(),
+    reason: v.union(v.literal("completed"), v.literal("abandoned")),
+    createdAt: v.number(),
+  })
+    .index("by_userId_and_gameId", ["userId", "gameId"])
+    .index("by_userId", ["userId"])
+    .index("by_gameId", ["gameId"]),
 });
