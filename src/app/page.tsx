@@ -6,6 +6,7 @@ import { FormEvent, useEffect, useState } from "react";
 import { api } from "../../convex/_generated/api";
 import { AuthGate } from "@/components/AuthGate";
 import { Button } from "@/components/base/buttons/button";
+import { RatingBadge } from "@/components/RatingBadge";
 import { useBoundedNumberInput } from "@/components/useBoundedNumberInput";
 import { MAX_DECKS, maxTricks } from "@/lib/cards";
 import type { Personality } from "@/lib/bot";
@@ -31,6 +32,7 @@ export default function LobbyPage() {
 function LobbyContent() {
   const router = useRouter();
   const settings = useQuery(api.settings.get);
+  const myRating = useQuery(api.ratings.getMine);
   const createRoom = useMutation(api.rooms.create);
   const joinByCode = useMutation(api.rooms.joinByCode);
   useGameViewportLock();
@@ -110,6 +112,16 @@ function LobbyContent() {
             <span>German</span>
             <span>Bridge</span>
           </h1>
+          {myRating && (
+            <div className="eyebrow" style={{ marginTop: 6, display: "flex", gap: 6, alignItems: "center" }}>
+              <span>Your rating</span>
+              <RatingBadge
+                rating={myRating.rating}
+                provisional={myRating.provisional}
+                rankedGamesPlayed={myRating.rankedGamesPlayed}
+              />
+            </div>
+          )}
         </div>
 
         <div className="gb-lobby-grid">

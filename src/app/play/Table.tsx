@@ -19,6 +19,7 @@ import { useSettings } from "@/store/settings";
 import { PlayingCard } from "@/components/PlayingCard";
 import { CardMark } from "@/components/CardMark";
 import { Icon } from "@/components/Icon";
+import { RatingBadge } from "@/components/RatingBadge";
 import { useRouter } from "next/navigation";
 import { SUIT_CHAR, SUIT_NAME, isRed, rankVal, sortHand, legalCards } from "@/lib/cards";
 import type { Card, Suit } from "@/lib/cards";
@@ -199,6 +200,12 @@ export function Table() {
   return <TableView />;
 }
 
+type SeatRating = {
+  rating: number;
+  provisional: boolean;
+  rankedGamesPlayed: number;
+};
+
 export function TableView({
   state: stateProp,
   onPlay,
@@ -208,6 +215,7 @@ export function TableView({
   cardPlayDisabled = false,
   bidSubmitting = false,
   preMoveCardKey = null,
+  ratingsBySeat = null,
 }: {
   state?: GameState | null;
   onPlay?: (card: Card) => void;
@@ -217,6 +225,7 @@ export function TableView({
   cardPlayDisabled?: boolean;
   bidSubmitting?: boolean;
   preMoveCardKey?: string | null;
+  ratingsBySeat?: Record<string, SeatRating> | null;
 }) {
   const router = useRouter();
   const localState = useMatch((s) => s.state);
@@ -943,7 +952,17 @@ export function TableView({
                 >
                   <div ref={setSeatNodeRef(i)} className="gb-seat-id">
                     <div className="gb-seat-info">
-                      <div className="gb-seat-name">{p.name}</div>
+                      <div className="gb-seat-name">
+                        <span>{p.name}</span>
+                        {ratingsBySeat?.[String(i)] && (
+                          <RatingBadge
+                            rating={ratingsBySeat[String(i)]!.rating}
+                            provisional={ratingsBySeat[String(i)]!.provisional}
+                            rankedGamesPlayed={ratingsBySeat[String(i)]!.rankedGamesPlayed}
+                            className="gb-seat-rating"
+                          />
+                        )}
+                      </div>
                       <div className="gb-seat-meta">
                         {state.bids[i] != null ? (
                           <>
@@ -973,7 +992,17 @@ export function TableView({
             >
               <div ref={setHumanWinnerRef} className="gb-seat-id gb-hero-meta">
                 <div className="gb-seat-info">
-                  <div className="gb-seat-name">{state.players[0].name}</div>
+                  <div className="gb-seat-name">
+                    <span>{state.players[0].name}</span>
+                    {ratingsBySeat?.["0"] && (
+                      <RatingBadge
+                        rating={ratingsBySeat["0"]!.rating}
+                        provisional={ratingsBySeat["0"]!.provisional}
+                        rankedGamesPlayed={ratingsBySeat["0"]!.rankedGamesPlayed}
+                        className="gb-seat-rating"
+                      />
+                    )}
+                  </div>
                   <div className="gb-seat-meta">
                     {state.bids[0] != null ? (
                       <>
@@ -1143,6 +1172,7 @@ export function TableView({
             state={state}
             titleId={leaderboardTitleId}
             onClose={() => setLeaderboardOpen(false)}
+            ratingsBySeat={ratingsBySeat}
           />
         )}
         {abandonConfirmOpen && (
@@ -1510,10 +1540,12 @@ const LeaderboardModal = memo(function LeaderboardModal({
   state,
   titleId,
   onClose,
+  ratingsBySeat,
 }: {
   state: GameState;
   titleId: string;
   onClose: () => void;
+  ratingsBySeat?: Record<string, SeatRating> | null;
 }) {
   const cumulative = useMemo(() => cumulativeScores(state), [state]);
   const ranked = useMemo(
@@ -1574,7 +1606,16 @@ const LeaderboardModal = memo(function LeaderboardModal({
             >
               <div className="gb-leaderboard-rank mono">{rank + 1}</div>
               <div className="gb-leaderboard-player">
-                <span>{player.name}</span>
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                  {player.name}
+                  {ratingsBySeat?.[String(playerIndex)] && (
+                    <RatingBadge
+                      rating={ratingsBySeat[String(playerIndex)]!.rating}
+                      provisional={ratingsBySeat[String(playerIndex)]!.provisional}
+                      rankedGamesPlayed={ratingsBySeat[String(playerIndex)]!.rankedGamesPlayed}
+                    />
+                  )}
+                </span>
                 <small>{player.isHuman ? "You" : `Seat ${playerIndex + 1}`}</small>
               </div>
               <div className="gb-leaderboard-hand mono">

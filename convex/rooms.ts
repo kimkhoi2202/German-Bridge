@@ -14,7 +14,9 @@ import {
   writeGameState,
 } from "./lib/db";
 import { botMoodForSeat, botNameForSeat, createStartedState } from "./lib/gameEngine";
+import { applyRatingUpdates } from "./lib/ratings";
 import { ensureProfile, requireUserId } from "./lib/users";
+import type { GameState } from "../src/lib/game";
 
 const moodValidator = v.union(
   v.literal("cautious"),
@@ -365,6 +367,10 @@ export const start = mutation({
       });
     }
     const fullParticipants = await getParticipants(ctx, game._id);
+    const humanCount = fullParticipants.filter(
+      (p) => p.kind === "human" && p.userId !== undefined,
+    ).length;
+    const isRanked = humanCount >= 2 && game.playerCount >= 4;
     const state = createStartedState({
       game,
       participants: fullParticipants,
@@ -374,8 +380,8 @@ export const start = mutation({
     const sequence = await appendEvent(ctx, game, {
       type: "room_started",
       actorUserId: userId,
-      payload: { state },
-      patch: { status: "active", startedAt: now },
+      payload: { state, isRanked },
+      patch: { status: "active", startedAt: now, isRanked },
     });
     await ctx.scheduler.runAfter(900, internal.games.advancePhase, {
       gameId: game._id,
@@ -393,6 +399,7 @@ export const end = mutation({
     const participant = await getParticipantForUser(ctx, game._id, userId);
     if (!participant) throw new Error("You are not in this game");
     if (game.status === "completed" || game.status === "abandoned") return { gameId: game._id };
+    const wasActive = game.status === "active";
     await appendEvent(ctx, game, {
       type: "game_abandoned",
       actorUserId: userId,
@@ -400,6 +407,13 @@ export const end = mutation({
       payload: {},
       patch: { status: "abandoned", finishedAt: Date.now(), abandonedByUserId: userId },
     });
+    if (wasActive) {
+      const stateDoc = await getStateDoc(ctx, game._id);
+      const refreshed = await ctx.db.get(game._id);
+      if (stateDoc && refreshed) {
+        await applyRatingUpdates(ctx, refreshed, stateDoc.state as GameState, "abandoned");
+      }
+    }
     return { gameId: game._id };
   },
 });

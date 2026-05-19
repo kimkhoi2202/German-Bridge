@@ -10,6 +10,7 @@ import type { Personality } from "@/lib/bot";
 import type { Card } from "@/lib/cards";
 import { Avatar } from "@/components/Avatar";
 import { Button } from "@/components/base/buttons/button";
+import { RatingBadge } from "@/components/RatingBadge";
 import { formatHandLadder } from "@/lib/matchLabels";
 import { TableView } from "../Table";
 import { RoundSummary } from "../RoundSummary";
@@ -47,6 +48,7 @@ function LiveGameContent() {
   const joinStatus = useQuery(api.rooms.joinStatus, { gameId });
   const shouldWatchRoom = joinStatus?.participantSeatIdx != null;
   const data = useQuery(api.games.watch, shouldWatchRoom ? { gameId } : "skip");
+  const ratings = useQuery(api.ratings.forGame, shouldWatchRoom ? { gameId } : "skip");
   const joinByGameId = useMutation(api.rooms.joinByGameId);
   const startRoom = useMutation(api.rooms.start);
   const claimSeat = useMutation(api.rooms.claimSeat);
@@ -185,6 +187,21 @@ function LiveGameContent() {
     if (!data) return null;
     return data.participants.find((participant) => participant.seatIdx === data.viewerSeatIdx) ?? null;
   }, [data]);
+
+  // ratings query returns ratings keyed by CANONICAL seat index. TableView consumes
+  // a redacted state where the viewer sits at LOCAL index 0, so remap by viewerSeatIdx.
+  const tableRatingsBySeat = useMemo(() => {
+    if (!ratings?.ratingsBySeat || data?.viewerSeatIdx == null) return null;
+    const playerCount = data.game.playerCount;
+    const viewerSeatIdx = data.viewerSeatIdx;
+    const out: Record<string, { rating: number; provisional: boolean; rankedGamesPlayed: number }> = {};
+    for (const [canonicalKey, snapshot] of Object.entries(ratings.ratingsBySeat)) {
+      const canonical = Number(canonicalKey);
+      const local = (canonical - viewerSeatIdx + playerCount) % playerCount;
+      out[String(local)] = snapshot;
+    }
+    return out;
+  }, [ratings, data?.viewerSeatIdx, data?.game.playerCount]);
 
   async function run(action: () => Promise<unknown>) {
     setError(null);
@@ -403,7 +420,16 @@ function LiveGameContent() {
                     <Avatar name={seat?.name ?? `Seat ${seatIdx + 1}`} seed={seatIdx} size={36} />
                     <div className="gb-seat-copy">
                       <div className="gb-seat-name">{seat?.name ?? `Seat ${seatIdx + 1}`}</div>
-                      <div className="gb-seat-meta">{seat ? "Human" : "Open"}</div>
+                      <div className="gb-seat-meta" style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                        <span>{seat ? "Human" : "Open"}</span>
+                        {seat && ratings?.ratingsBySeat?.[String(seatIdx)] && (
+                          <RatingBadge
+                            rating={ratings.ratingsBySeat[String(seatIdx)]!.rating}
+                            provisional={ratings.ratingsBySeat[String(seatIdx)]!.provisional}
+                            rankedGamesPlayed={ratings.ratingsBySeat[String(seatIdx)]!.rankedGamesPlayed}
+                          />
+                        )}
+                      </div>
                     </div>
                   </button>
                 ))}
@@ -411,7 +437,29 @@ function LiveGameContent() {
             </div>
 
             <div className="gb-lobby-block gb-lobby-setup">
-              <div className="eyebrow">Start game</div>
+              <div className="eyebrow" style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                <span>Start game</span>
+                {(() => {
+                  const humans = seats.filter((s) => s && s.userId).length;
+                  const ranked = humans >= 2 && data.game.playerCount >= 4;
+                  return ranked ? (
+                    <span
+                      className="gb-ranked-pill"
+                      title="Ranked: rating updates for human players when the game finishes"
+                    >
+                      Ranked
+                    </span>
+                  ) : (
+                    <span
+                      className="gb-ranked-pill"
+                      style={{ background: "transparent", color: "var(--text-subtle)" }}
+                      title="Casual: at least 4 seats AND 2 humans are needed for a ranked game"
+                    >
+                      Casual
+                    </span>
+                  );
+                })()}
+              </div>
               <div className="gb-live-meta">
                 {data.game.playerCount} players · {data.game.decks} deck
                 {data.game.decks > 1 ? "s" : ""} ·{" "}
@@ -476,6 +524,7 @@ function LiveGameContent() {
         cardPlayDisabled={pendingPlayCardKey != null}
         bidSubmitting={pendingBid}
         preMoveCardKey={preMoveCardKey}
+        ratingsBySeat={tableRatingsBySeat}
         onAbandon={() => run(async () => {
           await endRoom({ gameId });
           router.push("/");

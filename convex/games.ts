@@ -44,6 +44,7 @@ import {
   writeAiBotMemory,
   writeGameState,
 } from "./lib/db";
+import { applyRatingUpdates } from "./lib/ratings";
 import {
   applyBotTurn,
   finalScores,
@@ -271,7 +272,7 @@ async function updateStatsForCompletedGame(
 async function completeIfNeeded(ctx: MutationCtx, game: Doc<"games">, state: GameState) {
   if (state.phase !== "match-end") return game.sequence;
   const winnerIdx = await updateStatsForCompletedGame(ctx, game, state);
-  return await appendEvent(ctx, game, {
+  const sequence = await appendEvent(ctx, game, {
     type: "game_completed",
     payload: { scores: finalScores(state), winnerSeatIdx: winnerIdx },
     patch: {
@@ -280,6 +281,11 @@ async function completeIfNeeded(ctx: MutationCtx, game: Doc<"games">, state: Gam
       winnerSeatIdx: winnerIdx,
     },
   });
+  const refreshed = await ctx.db.get(game._id);
+  if (refreshed) {
+    await applyRatingUpdates(ctx, refreshed, state, "completed");
+  }
+  return sequence;
 }
 
 async function scheduleNext(ctx: MutationCtx, gameId: Id<"games">, state: GameState, sequence: number) {
