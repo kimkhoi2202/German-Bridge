@@ -4,6 +4,8 @@ import { humanSeatPos, seatPos } from "./tableLayout";
 import {
   LANDING_IMPACT_TOTAL_MS,
   cardFlightCompletionHoldMs,
+  CARD_PLAY_SETTLE_PAUSE_MS,
+  initialVisibleCardsForNewTrick,
   shouldShowLandingImpact,
   TableView,
   TRICK_COLLECT_SETTLE_DELAY_MS,
@@ -431,7 +433,35 @@ describe("seatPos", () => {
     expect(cardFlightCompletionHoldMs(0.34, true)).toBe(LANDING_IMPACT_TOTAL_MS);
     expect(cardFlightCompletionHoldMs(0.56, true)).toBe(LANDING_IMPACT_TOTAL_MS);
     expect(cardFlightCompletionHoldMs(0.56, false)).toBe(0);
+    expect(CARD_PLAY_SETTLE_PAUSE_MS).toBeGreaterThanOrEqual(100);
     expect(TRICK_COLLECT_SETTLE_DELAY_MS).toBe(500);
+  });
+
+  it("starts a live new trick empty so caught-up bot cards reveal one at a time", () => {
+    expect(
+      initialVisibleCardsForNewTrick({
+        hasExistingVisualTrick: true,
+        incomingPlayCount: 3,
+        showAllImmediately: false,
+      }),
+    ).toBe(0);
+  });
+
+  it("does not replay existing trick cards on first load or catch-up", () => {
+    expect(
+      initialVisibleCardsForNewTrick({
+        hasExistingVisualTrick: false,
+        incomingPlayCount: 3,
+        showAllImmediately: false,
+      }),
+    ).toBe(3);
+    expect(
+      initialVisibleCardsForNewTrick({
+        hasExistingVisualTrick: true,
+        incomingPlayCount: 3,
+        showAllImmediately: true,
+      }),
+    ).toBe(3);
   });
 
   it("lets the history modal navigate between completed and current hands", () => {

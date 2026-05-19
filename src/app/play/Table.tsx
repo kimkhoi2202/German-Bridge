@@ -78,6 +78,9 @@ const RAD_TO_DEG = 180 / Math.PI;
 const LANDING_IMPACT_MIN_RANK = rankVal("K");
 export const LANDING_IMPACT_TOTAL_MS = 760;
 export const TRICK_COLLECT_SETTLE_DELAY_MS = 500;
+export const CARD_PLAY_SETTLE_PAUSE_MS = 140;
+const CARD_PLAY_MIN_FLIGHT_SECONDS = 0.62;
+const CARD_PLAY_MAX_FLIGHT_SECONDS = 0.86;
 
 type CurrentTrickPlay = {
   playerIdx: number;
@@ -176,6 +179,15 @@ export function cardFlightCompletionHoldMs(flightDurationSeconds: number, landin
   void flightDurationSeconds;
   if (!landingImpact) return 0;
   return LANDING_IMPACT_TOTAL_MS;
+}
+
+export function initialVisibleCardsForNewTrick(args: {
+  hasExistingVisualTrick: boolean;
+  incomingPlayCount: number;
+  showAllImmediately: boolean;
+}) {
+  if (args.showAllImmediately || !args.hasExistingVisualTrick) return args.incomingPlayCount;
+  return 0;
 }
 
 export function shouldShowLandingImpact(
@@ -467,9 +479,16 @@ export function TableView({
         const clampedCount = Math.min(current.visibleCount, fullTrickPlays.length);
         return clampedCount === current.visibleCount ? current : { ...current, visibleCount: clampedCount };
       }
-      return { key: visualTrickKey, visibleCount: fullTrickPlays.length };
+      return {
+        key: visualTrickKey,
+        visibleCount: initialVisibleCardsForNewTrick({
+          hasExistingVisualTrick: current != null,
+          incomingPlayCount: fullTrickPlays.length,
+          showAllImmediately: shouldReduceMotion,
+        }),
+      };
     });
-  }, [clearCollectTimer, fullTrickPlays.length, state, visualTrickKey]);
+  }, [clearCollectTimer, fullTrickPlays.length, shouldReduceMotion, state, visualTrickKey]);
 
   useLayoutEffect(() => {
     if (!state || visualTrick?.key !== visualTrickKey) return;
@@ -579,7 +598,11 @@ export function TableView({
       const fromX = sourceCenter.x - targetCenter.x;
       const fromY = sourceCenter.y - targetCenter.y;
       const distance = Math.hypot(fromX, fromY);
-      const duration = clamp(0.24 + distance / 2100, 0.34, 0.56);
+      const duration = clamp(
+        0.44 + distance / 1900,
+        CARD_PLAY_MIN_FLIGHT_SECONDS,
+        CARD_PLAY_MAX_FLIGHT_SECONDS,
+      );
       const startRotate = cardStartRotation(fromX, fromY, play.order);
       const trailLength = distance > 0 ? clamp(distance / 52, 4, 14) : 0;
       const trailX = distance > 0 ? (fromX / distance) * trailLength : 0;
@@ -1248,7 +1271,9 @@ function CardFlightSprite({
     if (completedRef.current) return;
     completedRef.current = true;
 
-    const holdMs = cardFlightCompletionHoldMs(flight.duration, flight.landingImpact);
+    const holdMs = flight.landingImpact
+      ? cardFlightCompletionHoldMs(flight.duration, flight.landingImpact)
+      : CARD_PLAY_SETTLE_PAUSE_MS;
     if (holdMs <= 0) {
       onComplete(flight.id, flight.playKey);
       return;
