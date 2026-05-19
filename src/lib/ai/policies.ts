@@ -3,6 +3,7 @@ import { createObservation } from "../botObservation";
 import { buildShoe, rankVal, type Card, type Suit } from "../cards";
 import {
   championSnapshotId,
+  estimateChampionScoreValue,
   scoreChampionBidActions,
   scoreChampionCardActions,
 } from "./championSnapshot";
@@ -13,6 +14,7 @@ import {
   type GameState,
 } from "../game";
 import { score as scoreRound } from "../scoring";
+import { tableAwareBidScoreAdjustment } from "./biddingContext";
 import type { SeededRng } from "./rng";
 
 export interface BidContext {
@@ -87,6 +89,14 @@ export interface RolloutSearchOptions {
   depthTricks?: number;
   bidRolloutsPerCandidate?: number;
   bidDepthTricks?: number;
+  candidateBids?: readonly number[];
+  candidateCardKeys?: readonly string[];
+  sharedBeliefSamples?: boolean;
+  useChampionLeafValue?: boolean;
+  leafValueWeight?: number;
+  useEndgameSolver?: boolean;
+  endgameMaxCardsPerPlayer?: number;
+  endgameMaxNodes?: number;
   fallback?: BotPolicy;
   utilityMode?: "legacy" | "scored";
 }
@@ -116,8 +126,21 @@ interface NormalizedRolloutSearchOptions {
   depthTricks: number;
   bidRolloutsPerCandidate: number;
   bidDepthTricks: number;
+  candidateBids?: readonly number[];
+  candidateCardKeys?: readonly string[];
+  sharedBeliefSamples: boolean;
+  useChampionLeafValue: boolean;
+  leafValueWeight: number;
+  useEndgameSolver: boolean;
+  endgameMaxCardsPerPlayer: number;
+  endgameMaxNodes: number;
   fallback: BotPolicy;
   utilityMode: "legacy" | "scored";
+}
+
+interface EndgameSearchContext {
+  nodes: number;
+  memo: Map<string, number>;
 }
 
 function normalizeRolloutSearchOptions(options: RolloutSearchOptions): NormalizedRolloutSearchOptions {
@@ -126,6 +149,14 @@ function normalizeRolloutSearchOptions(options: RolloutSearchOptions): Normalize
     depthTricks: options.depthTricks ?? 2,
     bidRolloutsPerCandidate: options.bidRolloutsPerCandidate ?? 0,
     bidDepthTricks: options.bidDepthTricks ?? Number.POSITIVE_INFINITY,
+    candidateBids: options.candidateBids,
+    candidateCardKeys: options.candidateCardKeys,
+    sharedBeliefSamples: options.sharedBeliefSamples ?? true,
+    useChampionLeafValue: options.useChampionLeafValue ?? false,
+    leafValueWeight: clamp01(options.leafValueWeight ?? 0),
+    useEndgameSolver: options.useEndgameSolver ?? false,
+    endgameMaxCardsPerPlayer: Math.max(0, Math.trunc(options.endgameMaxCardsPerPlayer ?? 0)),
+    endgameMaxNodes: Math.max(1, Math.trunc(options.endgameMaxNodes ?? 20_000)),
     fallback: options.fallback ?? createBaselinePolicy("rollout-fallback"),
     utilityMode: options.utilityMode ?? "legacy",
   };
@@ -137,7 +168,8 @@ export function scoreRolloutBidActions(
 ): ScoredAction<number>[] {
   const config = normalizeRolloutSearchOptions(options);
   const observation = createObservation(state, playerIdx);
-  const candidates = observation.legalBids;
+  const candidates = filterCandidateBids(observation.legalBids, config.candidateBids);
+  const endgameMemo = new Map<string, number>();
   if (candidates.length <= 1 || config.bidRolloutsPerCandidate <= 0) {
     return [];
   }
@@ -147,22 +179,38 @@ export function scoreRolloutBidActions(
     playerIdx,
     rng: rng.fork(`bid-fallback:${state.round}:${playerIdx}`),
   });
+  const sharedSamples = config.sharedBeliefSamples
+    ? Array.from({ length: config.bidRolloutsPerCandidate }, (_, i) => ({
+        seedLabel: `bid-world:${state.round}:${playerIdx}:${i}`,
+        state: sampleBeliefState(
+          state,
+          playerIdx,
+          rng.fork(`bid-world:${state.round}:${playerIdx}:${i}`),
+        ),
+      }))
+    : [];
   const scored = candidates.map((bid) => {
     let total = 0;
     for (let i = 0; i < config.bidRolloutsPerCandidate; i++) {
       const rolloutRng = rng.fork(`bid:${state.round}:${playerIdx}:${bid}:${i}`);
-      const sampled = sampleBeliefState(state, playerIdx, rolloutRng);
+      const sampled = sharedSamples[i]?.state ?? sampleBeliefState(state, playerIdx, rolloutRng);
       const afterBid = placeBid(sampled, playerIdx, bid);
       const finished = rolloutBiddingAndPlay(
         afterBid,
         playerIdx,
-        rolloutRng,
+        rng.fork(sharedSamples[i]?.seedLabel ?? `bid-playout:${state.round}:${playerIdx}:${i}`),
         config.bidDepthTricks,
         config.fallback,
       );
-      total += utilityForPlayer(finished, playerIdx, config.utilityMode);
+      total += utilityForPlayer(finished, playerIdx, config, endgameMemo);
     }
-    return { action: bid, score: total / config.bidRolloutsPerCandidate };
+    const rawExpectedBid = handEquity(observation.ownHand, observation.trumpSuit);
+    return {
+      action: bid,
+      score:
+        total / config.bidRolloutsPerCandidate +
+        tableAwareBidScoreAdjustment(observation, bid, rawExpectedBid),
+    };
   });
 
   return scored.sort((a, b) => {
@@ -179,19 +227,36 @@ export function scoreRolloutCardActions(
 ): ScoredAction<Card>[] {
   const config = normalizeRolloutSearchOptions(options);
   const observation = createObservation(state, playerIdx);
-  const candidates = observation.legalCards;
+  const candidates = filterCandidateCards(observation.legalCards, config.candidateCardKeys);
+  const endgameMemo = new Map<string, number>();
   if (candidates.length <= 1 || config.rolloutsPerMove <= 0 || config.depthTricks <= 0) {
     return [];
   }
 
+  const sharedSamples = config.sharedBeliefSamples
+    ? Array.from({ length: config.rolloutsPerMove }, (_, i) => ({
+        seedLabel: `play-world:${state.round}:${state.trickIdx}:${playerIdx}:${i}`,
+        state: sampleBeliefState(
+          state,
+          playerIdx,
+          rng.fork(`play-world:${state.round}:${state.trickIdx}:${playerIdx}:${i}`),
+        ),
+      }))
+    : [];
   const scored = candidates.map((card) => {
     let total = 0;
     for (let i = 0; i < config.rolloutsPerMove; i++) {
       const rolloutRng = rng.fork(`${state.round}:${state.trickIdx}:${playerIdx}:${card.key}:${i}`);
-      const sampled = sampleBeliefState(state, playerIdx, rolloutRng);
+      const sampled = sharedSamples[i]?.state ?? sampleBeliefState(state, playerIdx, rolloutRng);
       const after = playCard(sampled, playerIdx, card);
-      const finished = rolloutForward(after, playerIdx, rolloutRng, config.depthTricks, config.fallback);
-      total += utilityForPlayer(finished, playerIdx, config.utilityMode);
+      const finished = rolloutForward(
+        after,
+        playerIdx,
+        rng.fork(sharedSamples[i]?.seedLabel ?? `play-playout:${state.round}:${state.trickIdx}:${playerIdx}:${i}`),
+        config.depthTricks,
+        config.fallback,
+      );
+      total += utilityForPlayer(finished, playerIdx, config, endgameMemo);
     }
     return { action: card, score: total / config.rolloutsPerMove };
   });
@@ -200,6 +265,24 @@ export function scoreRolloutCardActions(
     if (b.score !== a.score) return b.score - a.score;
     return cardStrength(a.action) - cardStrength(b.action);
   });
+}
+
+function filterCandidateBids(
+  legalBids: readonly number[],
+  candidateBids: readonly number[] | undefined,
+): number[] {
+  if (!candidateBids) return [...legalBids];
+  const allowed = new Set(candidateBids);
+  return legalBids.filter((bid) => allowed.has(bid));
+}
+
+function filterCandidateCards(
+  legalCards: readonly Card[],
+  candidateCardKeys: readonly string[] | undefined,
+): Card[] {
+  if (!candidateCardKeys) return [...legalCards];
+  const allowed = new Set(candidateCardKeys);
+  return legalCards.filter((card) => allowed.has(card.key));
 }
 
 function sampleBeliefState(state: GameState, playerIdx: number, rng: SeededRng): GameState {
@@ -220,22 +303,66 @@ function sampleBeliefState(state: GameState, playerIdx: number, rng: SeededRng):
   }
 
   const pool = shuffled;
-  const hands = state.hands.map((hand, idx) => {
-    if (idx === playerIdx) return [...hand];
+  const hands = state.hands.map((hand, idx) => (idx === playerIdx ? [...hand] : []));
+  const dealOrder = state.hands
+    .map((_, idx) => idx)
+    .filter((idx) => idx !== playerIdx)
+    .sort((a, b) => bidCardStrengthBias(state, b) - bidCardStrengthBias(state, a) || a - b);
+
+  for (const idx of dealOrder) {
+    const hand = state.hands[idx] ?? [];
     const hiddenCount = hand.length;
     const hidden: Card[] = [];
     while (hidden.length < hiddenCount && pool.length > 0) {
       const voided = voidSuits[idx];
-      const compatibleIndex = voided
-        ? pool.findIndex((card) => !voided.has(card.s))
-        : 0;
-      const pickIndex = compatibleIndex >= 0 ? compatibleIndex : 0;
-      hidden.push(pool.splice(pickIndex, 1)[0]);
+      const pickIndex = pickBeliefCardIndex(
+        pool,
+        voided,
+        bidCardStrengthBias(state, idx),
+        state.trumpCard?.s ?? null,
+        rng.fork(`belief-deal:${idx}:${hidden.length}`),
+      );
+      const [card] = pool.splice(pickIndex, 1);
+      if (card) hidden.push(card);
     }
-    return hidden;
-  });
+    hands[idx] = hidden;
+  }
 
   return { ...state, hands };
+}
+
+function bidCardStrengthBias(state: GameState, playerIdx: number): number {
+  const bid = state.bids[playerIdx];
+  if (bid == null || state.tricksTotal <= 0) return 0;
+  const fairBidShare = state.tricksTotal / Math.max(1, state.players.length);
+  return clamp((bid - fairBidShare) / Math.max(1, fairBidShare), -1, 1.5);
+}
+
+function pickBeliefCardIndex(
+  pool: readonly Card[],
+  voided: Set<Suit> | undefined,
+  strengthBias: number,
+  trumpSuit: Suit | null,
+  rng: SeededRng,
+): number {
+  const compatible = pool
+    .map((card, index) => ({ card, index }))
+    .filter(({ card }) => !voided || !voided.has(card.s));
+  const candidates = compatible.length ? compatible : pool.map((card, index) => ({ card, index }));
+  if (Math.abs(strengthBias) < 0.05) return candidates[0]?.index ?? 0;
+
+  const ranked = candidates
+    .map((candidate) => ({
+      ...candidate,
+      strength: cardSamplingStrength(candidate.card, trumpSuit) + rng.next() * 0.08,
+    }))
+    .sort((a, b) => a.strength - b.strength);
+  const quantile = clamp(0.5 + strengthBias * 0.28, 0.12, 0.9);
+  return ranked[Math.round((ranked.length - 1) * quantile)]?.index ?? candidates[0]?.index ?? 0;
+}
+
+function cardSamplingStrength(card: Card, trumpSuit: Suit | null): number {
+  return rankVal(card.r) + (trumpSuit && card.s === trumpSuit ? 5 : 0);
 }
 
 function inferVoidSuits(playLog: readonly { trick: number; order: number; playerIdx: number; card: Card }[]) {
@@ -309,12 +436,21 @@ function rolloutBiddingAndPlay(
 function utilityForPlayer(
   state: GameState,
   playerIdx: number,
-  utilityMode: "legacy" | "scored",
+  config: NormalizedRolloutSearchOptions,
+  endgameMemo?: Map<string, number>,
 ): number {
+  if (config.useEndgameSolver) {
+    const exact = exactEndgameUtility(state, playerIdx, config, {
+      nodes: 0,
+      memo: endgameMemo ?? new Map(),
+    });
+    if (exact != null) return exact;
+  }
+
   const bid = state.bids[playerIdx] ?? 0;
   const won = state.won[playerIdx];
   const remaining = Math.max(0, state.tricksTotal - state.trickIdx);
-  if (utilityMode === "legacy") {
+  if (config.utilityMode === "legacy") {
     const need = bid - won;
     const made = need === 0 ? 12 : -Math.abs(need) * 2;
     const possible = need > 0 && need <= remaining ? 2 : need <= 0 ? 1 : -3;
@@ -336,12 +472,113 @@ function utilityForPlayer(
   const currentMissDistance =
     bid < won ? won - bid : bid > won + remaining ? bid - (won + remaining) : 0;
 
-  return (
+  const heuristic = (
     scoreRound(bid, roundedProjection) -
     distance * 0.75 -
     currentMissDistance * currentMissDistance * 2 +
     (exactStillPossible ? 2 : -4)
   );
+
+  if (!config.useChampionLeafValue || config.leafValueWeight <= 0) {
+    return heuristic;
+  }
+
+  const neuralValue = estimateChampionScoreValue(createObservation(state, playerIdx));
+  if (neuralValue == null) return heuristic;
+
+  return heuristic * (1 - config.leafValueWeight) + neuralValue * config.leafValueWeight;
+}
+
+function clamp01(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.max(0, Math.min(1, value));
+}
+
+function clamp(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) return min;
+  return Math.max(min, Math.min(max, value));
+}
+
+function exactEndgameUtility(
+  state: GameState,
+  playerIdx: number,
+  config: NormalizedRolloutSearchOptions,
+  context: EndgameSearchContext,
+): number | null {
+  if (
+    config.utilityMode !== "scored" ||
+    config.endgameMaxCardsPerPlayer <= 0 ||
+    Math.max(...state.hands.map((hand) => hand.length), 0) > config.endgameMaxCardsPerPlayer
+  ) {
+    return null;
+  }
+
+  if (context.nodes++ > config.endgameMaxNodes) return null;
+
+  const key = `${playerIdx}|${endgameStateKey(state)}`;
+  const cached = context.memo.get(key);
+  if (cached != null) return cached;
+
+  if (state.phase === "round-end" || state.phase === "match-end") {
+    const value = scoreRound(state.bids[playerIdx] ?? 0, state.won[playerIdx] ?? 0);
+    context.memo.set(key, value);
+    return value;
+  }
+
+  if (state.phase === "trick-end") {
+    const value = exactEndgameUtility(settleTrick(state), playerIdx, config, context);
+    if (value != null) context.memo.set(key, value);
+    return value;
+  }
+
+  if (state.phase !== "playing") return null;
+
+  const actorIdx = state.turnIdx;
+  const legal = createObservation(state, actorIdx).legalCards;
+  if (legal.length === 0) return null;
+
+  let bestTargetValue: number | null = null;
+  let bestActorValue = Number.NEGATIVE_INFINITY;
+  for (const card of legal) {
+    const after = playCard(state, actorIdx, card);
+    const targetValue = exactEndgameUtility(after, playerIdx, config, context);
+    if (targetValue == null) return null;
+
+    if (actorIdx === playerIdx) {
+      if (bestTargetValue == null || targetValue > bestTargetValue) {
+        bestTargetValue = targetValue;
+      }
+      continue;
+    }
+
+    const actorValue = exactEndgameUtility(after, actorIdx, config, context);
+    if (actorValue == null) return null;
+    if (
+      bestTargetValue == null ||
+      actorValue > bestActorValue ||
+      (actorValue === bestActorValue && targetValue < bestTargetValue)
+    ) {
+      bestActorValue = actorValue;
+      bestTargetValue = targetValue;
+    }
+  }
+
+  if (bestTargetValue != null) context.memo.set(key, bestTargetValue);
+  return bestTargetValue;
+}
+
+function endgameStateKey(state: GameState): string {
+  return [
+    state.phase,
+    state.turnIdx,
+    state.leadIdx,
+    state.trickIdx,
+    state.trickWinner ?? "-",
+    state.won.join(","),
+    state.bids.map((bid) => bid ?? "-").join(","),
+    state.currentTrick.map((play) => `${play.playerIdx}:${play.card.key}`).join(","),
+    state.hands.map((hand) => hand.map((card) => card.key).sort().join(".")).join("|"),
+  ].join(";");
 }
 
 function cardStrength(card: Card): number {

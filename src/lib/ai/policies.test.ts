@@ -103,6 +103,88 @@ describe("rollout policy", () => {
     expect(scored?.every((entry) => Number.isFinite(entry.score))).toBe(true);
   });
 
+  it("can restrict rollout card scoring to a progressive candidate subset", () => {
+    const initial = initialState({
+      players: players(4),
+      decks: 2,
+      tricksPerHand: 4,
+      maxRounds: 4,
+    });
+    const dealt = startRound({ ...initial, round: 3 }, createSeededRng("policy-card-subset").next);
+    const state: GameState = {
+      ...dealt,
+      phase: "playing",
+      bids: [1, 2, 1, 0],
+      won: [0, 0, 0, 0],
+      turnIdx: 1,
+      currentTrick: [],
+      playLog: [],
+    };
+    const legalCards = createObservation(state, 1).legalCards;
+    const candidateCardKeys = legalCards.slice(0, 2).map((card) => card.key);
+    const policy = createRolloutSearchPolicy({
+      rolloutsPerMove: 2,
+      depthTricks: 1,
+      candidateCardKeys,
+    });
+    const scored = policy.scorePlayActions?.({
+      state,
+      playerIdx: 1,
+      rng: createSeededRng("subset-card-rollout"),
+    });
+
+    expect(scored?.map((entry) => entry.action.key).sort()).toEqual([...candidateCardKeys].sort());
+  });
+
+  it("uses exact endgame scoring when the sampled hand is small enough", () => {
+    const win = C("A", "s", 0, "target-win");
+    const lose = C("2", "c", 0, "target-lose");
+    const state: GameState = {
+      ...initialState({
+        players: players(4),
+        decks: 2,
+        tricksPerHand: 1,
+        maxRounds: 1,
+      }),
+      phase: "playing",
+      round: 1,
+      dealerIdx: 0,
+      hands: [[], [], [win, lose], []],
+      trumpCard: C("5", "s", 0, "trump"),
+      tricksTotal: 1,
+      bids: [0, 0, 1, 0],
+      bidTurn: 0,
+      won: [0, 0, 0, 0],
+      trickIdx: 0,
+      currentTrick: [
+        { playerIdx: 3, card: C("K", "h", 0, "lead") },
+        { playerIdx: 0, card: C("3", "h", 0, "follow-0") },
+        { playerIdx: 1, card: C("4", "h", 0, "follow-1") },
+      ],
+      playLog: [],
+      leadIdx: 3,
+      turnIdx: 2,
+      trickWinner: null,
+    };
+    const policy = createRolloutSearchPolicy({
+      rolloutsPerMove: 1,
+      depthTricks: 1,
+      utilityMode: "scored",
+      useEndgameSolver: true,
+      endgameMaxCardsPerPlayer: 2,
+      endgameMaxNodes: 1_000,
+    });
+
+    const scored = policy.scorePlayActions?.({
+      state,
+      playerIdx: 2,
+      rng: createSeededRng("exact-endgame"),
+    });
+
+    expect(scored?.[0]?.action.key).toBe(win.key);
+    expect(scored?.[0]?.score).toBeGreaterThan(scored?.[1]?.score ?? Number.NEGATIVE_INFINITY);
+  });
+
   it("can search bids without reading hidden opponent cards", () => {
     const initial = initialState({
       players: players(4),
@@ -151,5 +233,78 @@ describe("rollout policy", () => {
 
     expect(createObservation(state, 1).legalBids).toContain(first);
     expect(second).toBe(first);
+  });
+
+  it("can restrict rollout bid scoring to a progressive candidate subset", () => {
+    const initial = initialState({
+      players: players(4),
+      decks: 2,
+      tricksPerHand: 4,
+      maxRounds: 4,
+    });
+    const dealt = startRound({ ...initial, round: 3 }, createSeededRng("bid-policy-subset").next);
+    const state: GameState = {
+      ...dealt,
+      phase: "bidding",
+      bids: [null, null, null, null],
+      bidTurn: 1,
+    };
+    const candidateBids = createObservation(state, 1).legalBids.slice(0, 2);
+    const policy = createRolloutSearchPolicy({
+      rolloutsPerMove: 0,
+      bidRolloutsPerCandidate: 2,
+      bidDepthTricks: 1,
+      depthTricks: 1,
+      candidateBids,
+    });
+    const scored = policy.scoreBidActions?.({
+      state,
+      playerIdx: 1,
+      rng: createSeededRng("subset-bid-rollout"),
+    });
+
+    expect(scored?.map((entry) => entry.action).sort()).toEqual([...candidateBids].sort());
+  });
+
+  it("discounts high rollout bids when earlier seats have bid above their fair share", () => {
+    const initial = initialState({
+      players: players(6),
+      decks: 2,
+      tricksPerHand: 6,
+      maxRounds: 6,
+    });
+    const dealt = startRound({ ...initial, round: 6 }, createSeededRng("bid-policy-table-pressure").next);
+    const highPressureState: GameState = {
+      ...dealt,
+      phase: "bidding",
+      bids: [3, 3, 3, null, null, null],
+      bidTurn: 3,
+    };
+    const lowPressureState: GameState = {
+      ...highPressureState,
+      bids: [0, 0, 0, null, null, null],
+    };
+    const policy = createRolloutSearchPolicy({
+      rolloutsPerMove: 0,
+      bidRolloutsPerCandidate: 2,
+      bidDepthTricks: 1,
+      depthTricks: 1,
+      candidateBids: [1, 3],
+    });
+
+    const highPressureBest = policy.scoreBidActions?.({
+      state: highPressureState,
+      playerIdx: 3,
+      rng: createSeededRng("same-table-pressure-bids"),
+    })?.[0]?.action;
+    const lowPressureBest = policy.scoreBidActions?.({
+      state: lowPressureState,
+      playerIdx: 3,
+      rng: createSeededRng("same-table-pressure-bids"),
+    })?.[0]?.action;
+
+    expect(highPressureBest).toBeDefined();
+    expect(lowPressureBest).toBeDefined();
+    expect(highPressureBest!).toBeLessThanOrEqual(lowPressureBest!);
   });
 });

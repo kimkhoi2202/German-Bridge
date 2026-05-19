@@ -14,6 +14,7 @@ import {
   scoreChampionCardActions,
   type ChampionActionScore,
 } from "./ai/championSnapshot";
+import { tableAwareBidContext, tableAwareBidScoreAdjustment } from "./ai/biddingContext";
 
 export type Personality = "cautious" | "mixed" | "aggressive" | "champion" | "gpt" | "gemini";
 
@@ -175,7 +176,9 @@ function chooseHeuristicBid(
   }
 
   const personality = personalityFor(observation);
-  const { rawEquity, adjusted, preferred } = adjustedEquity(observation, personality);
+  const { rawEquity, adjusted } = adjustedEquity(observation, personality);
+  const tableContext = tableAwareBidContext(observation, adjusted);
+  const preferred = tableContext.preferredBid;
   let chosen = preferred;
   if (!legal.includes(preferred)) {
     const fallbackOrder = [
@@ -192,7 +195,10 @@ function chooseHeuristicBid(
   const chosenAction = bidAction(chosen);
   const legalActions = legal.map((bid) => ({
     ...bidAction(bid),
-    score: finiteScore(-Math.abs(bid - preferred)),
+    score: finiteScore(
+      -Math.abs(bid - tableContext.adjustedExpectedBid) +
+        tableAwareBidScoreAdjustment(observation, bid, adjusted),
+    ),
     isChosen: bid === chosen,
   }));
 
@@ -215,7 +221,12 @@ function chooseHeuristicBid(
       heuristic: {
         rawEquity: finiteScore(rawEquity),
         adjustedEquity: finiteScore(adjusted),
+        tableAdjustedEquity: finiteScore(tableContext.adjustedExpectedBid),
         preferredBid: preferred,
+        placedBidTotal: tableContext.placedBidTotal,
+        expectedPlacedBidTotal: finiteScore(tableContext.expectedPlacedBidTotal),
+        tablePressure: finiteScore(tableContext.tablePressure),
+        pressurePerRemainingSeat: finiteScore(tableContext.pressurePerRemainingSeat),
       },
     },
   };
@@ -229,7 +240,17 @@ export function chooseBidWithTrace(observation: BotObservation): BotDecisionResu
 
   const personality = personalityFor(observation);
   if (personality === "champion") {
-    const scores = scoreChampionBidActions(observation);
+    const rawExpectedBid = handEquity(observation.ownHand, observation.trumpSuit);
+    const scores = scoreChampionBidActions(observation)
+      .map((score) =>
+        score.bid == null
+          ? score
+          : {
+              ...score,
+              score: score.score + tableAwareBidScoreAdjustment(observation, score.bid, rawExpectedBid),
+            },
+      )
+      .sort((a, b) => b.score - a.score);
     const best = scores[0];
     if (best?.bid != null) {
       const chosenAction = bidAction(best.bid);

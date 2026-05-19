@@ -6,6 +6,7 @@ import {
   chooseRuntimeBotBid,
   chooseRuntimeBotBidWithTrace,
   chooseRuntimeBotCard,
+  chooseRuntimeBotCardWithTrace,
   runtimeChampionPolicyId,
 } from "./runtimeChampion";
 import { createSeededRng } from "./rng";
@@ -72,6 +73,61 @@ describe("runtime champion bot", () => {
       bidRolloutsPerCandidate: 4,
       utilityMode: "scored",
     });
+  });
+
+  it("falls back to the fast champion snapshot when bid branching is too wide", () => {
+    const initial = initialState({
+      players: players(6),
+      decks: 2,
+      tricksPerHand: 10,
+      maxRounds: 10,
+    });
+    const dealt = startRound({ ...initial, round: 9 }, createSeededRng("runtime-wide-bid").next);
+    const state: GameState = {
+      ...dealt,
+      phase: "bidding",
+      players: dealt.players.map((player, index) => ({
+        ...player,
+        personality: index === 0 ? "champion" : player.personality,
+      })),
+      bids: [null, 3, 3, 3, 2, 1],
+      bidTurn: 0,
+    };
+
+    const decision = chooseRuntimeBotBidWithTrace(state, 0);
+
+    expect(createObservation(state, 0).legalBids).toContain(decision.action);
+    expect(decision.trace.policyId).toMatch(/^champion:/);
+  });
+
+  it("falls back to the fast champion snapshot when play branching is too wide", () => {
+    const initial = initialState({
+      players: players(6),
+      decks: 2,
+      tricksPerHand: 10,
+      maxRounds: 10,
+    });
+    const dealt = startRound({ ...initial, round: 9 }, createSeededRng("runtime-wide-play").next);
+    const state: GameState = {
+      ...dealt,
+      phase: "playing",
+      players: dealt.players.map((player, index) => ({
+        ...player,
+        personality: index === 0 ? "champion" : player.personality,
+      })),
+      bids: [2, 3, 3, 3, 2, 1],
+      won: [0, 0, 0, 0, 0, 0],
+      turnIdx: 0,
+      currentTrick: [],
+      playLog: [],
+    };
+
+    const decision = chooseRuntimeBotCardWithTrace(state, 0);
+
+    expect(createObservation(state, 0).legalCards.map((card) => card.key)).toContain(
+      decision.action.key,
+    );
+    expect(decision.trace.policyId).toMatch(/^champion:/);
   });
 
   it("does not let hidden opponent cards influence champion runtime play decisions", () => {

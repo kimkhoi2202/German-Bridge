@@ -15,6 +15,7 @@ interface SnapshotModelWeights {
     featureDim: number;
     hiddenDim: number;
     actionDim: number;
+    valueDim?: number;
     bidTrickDim?: number;
     auxiliaryHeadsTrained?: boolean;
   };
@@ -25,6 +26,8 @@ interface SnapshotModelWeights {
     encoder2Bias: number[];
     policyWeight: number[][];
     policyBias: number[];
+    valueWeight?: number[][];
+    valueBias?: number[];
     actionValueWeight?: number[][];
     actionValueBias?: number[];
     bidTricksWeight?: number[][];
@@ -119,6 +122,15 @@ export function scoreChampionCardActions(observation: BotObservation): ChampionA
     .sort((a, b) => b.score - a.score);
 }
 
+export function estimateChampionScoreValue(observation: BotObservation): number | null {
+  if (!canUseChampionSnapshot(observation)) return null;
+  const model = selectSnapshotModel(observation);
+  if (!model?.layers.valueWeight || !model.layers.valueBias) return null;
+  const output = forward(encodeObservation(observation), model);
+  const value = output.value;
+  return value == null || !Number.isFinite(value) ? null : value;
+}
+
 export function canUseChampionSnapshot(observation: BotObservation): boolean {
   return (
     observation.decks === 2 &&
@@ -136,6 +148,7 @@ function cardLabel(card: Card): string {
 
 interface SnapshotForward {
   policyLogits: number[];
+  value?: number;
   actionValues?: number[];
   bidTrickLogits?: number[];
 }
@@ -145,6 +158,10 @@ function forward(features: number[], model: SnapshotModelWeights): SnapshotForwa
   const hidden0 = relu(linear(adapted, model.layers.encoder0Weight, model.layers.encoder0Bias));
   const hidden1 = relu(linear(hidden0, model.layers.encoder2Weight, model.layers.encoder2Bias));
   const policyLogits = linear(hidden1, model.layers.policyWeight, model.layers.policyBias);
+  const value =
+    model.layers.valueWeight && model.layers.valueBias
+      ? linear(hidden1, model.layers.valueWeight, model.layers.valueBias)[0]
+      : undefined;
   const actionValues =
     model.layers.actionValueWeight && model.layers.actionValueBias
       ? linear(hidden1, model.layers.actionValueWeight, model.layers.actionValueBias)
@@ -153,7 +170,7 @@ function forward(features: number[], model: SnapshotModelWeights): SnapshotForwa
     model.layers.bidTricksWeight && model.layers.bidTricksBias
       ? linear(hidden1, model.layers.bidTricksWeight, model.layers.bidTricksBias)
       : undefined;
-  return { policyLogits, actionValues, bidTrickLogits };
+  return { policyLogits, value, actionValues, bidTrickLogits };
 }
 
 function selectSnapshotModel(observation: BotObservation): SnapshotModelWeights | null {

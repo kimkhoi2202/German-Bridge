@@ -14,9 +14,14 @@ import type { ScoredAction } from "./policies";
 import { createChampionSnapshotPolicy, createRolloutSearchPolicy } from "./policies";
 import { createSeededRng } from "./rng";
 import { championSnapshotId } from "./championSnapshot";
+import { rankExpectedBidScores } from "./bidRanking";
 
-export const runtimeChampionPolicyId = "playable-portfolio-champion-rollout-6x2-bid4-scored";
+export const runtimeChampionPolicyId =
+  "human-playstyle-champion-tableaware-expectedscore-rollout-6x2-bid4-neuralleaf-endgame-scored";
 const TRACE_TOP_ACTIONS = 5;
+const RUNTIME_LEAF_VALUE_WEIGHT = 0.35;
+const RUNTIME_ENDGAME_MAX_CARDS_PER_PLAYER = 2;
+const RUNTIME_ENDGAME_MAX_NODES = 10_000;
 
 const runtimeChampionPolicy = createRolloutSearchPolicy({
   id: runtimeChampionPolicyId,
@@ -25,11 +30,16 @@ const runtimeChampionPolicy = createRolloutSearchPolicy({
   bidRolloutsPerCandidate: 4,
   bidDepthTricks: 2,
   utilityMode: "scored",
+  useChampionLeafValue: true,
+  leafValueWeight: RUNTIME_LEAF_VALUE_WEIGHT,
+  useEndgameSolver: true,
+  endgameMaxCardsPerPlayer: RUNTIME_ENDGAME_MAX_CARDS_PER_PLAYER,
+  endgameMaxNodes: RUNTIME_ENDGAME_MAX_NODES,
   fallback: createChampionSnapshotPolicy("playable-champion-fallback"),
 });
 
-const BID_AMBITION_SCORE_WINDOW = 4;
-const BID_AMBITION_MIN_TRICKS = 4;
+const MAX_RUNTIME_BID_CANDIDATES = 6;
+const MAX_RUNTIME_CARD_CANDIDATES = 4;
 
 export function chooseRuntimeBotBid(state: GameState, playerIdx: number): number {
   return chooseRuntimeBotBidWithTrace(state, playerIdx).action;
@@ -44,12 +54,12 @@ export function chooseRuntimeBotBidWithTrace(state: GameState, playerIdx: number
   if (personalityFor(state, playerIdx) !== "champion") {
     return chooseBidWithTrace(observation);
   }
+  if (observation.legalBids.length > MAX_RUNTIME_BID_CANDIDATES) {
+    return chooseBidWithTrace(observation);
+  }
 
   const rng = createSeededRng(runtimeDecisionSeed(state, playerIdx, "bid"));
-  const scores = rankRuntimeBidScores(
-    runtimeChampionPolicy.scoreBidActions?.({ state, playerIdx, rng }) ?? [],
-    state,
-  );
+  const scores = rankExpectedBidScores(runtimeChampionPolicy.scoreBidActions?.({ state, playerIdx, rng }) ?? []);
   const best = scores[0];
   if (best) {
     const chosenAction = bidAction(best.action);
@@ -71,6 +81,9 @@ export function chooseRuntimeBotBidWithTrace(state: GameState, playerIdx: number
 export function chooseRuntimeBotCardWithTrace(state: GameState, playerIdx: number): BotDecisionResult<Card> {
   const observation = createObservation(state, playerIdx);
   if (personalityFor(state, playerIdx) !== "champion") {
+    return chooseCardWithTrace(observation);
+  }
+  if (observation.legalCards.length > MAX_RUNTIME_CARD_CANDIDATES) {
     return chooseCardWithTrace(observation);
   }
 
@@ -146,26 +159,6 @@ function bidTrace(score: ScoredAction<number>, chosenAction: BotDecisionAction):
   };
 }
 
-function rankRuntimeBidScores(scores: ScoredAction<number>[], state: GameState) {
-  if (scores.length <= 1 || state.tricksTotal < BID_AMBITION_MIN_TRICKS) {
-    return scores;
-  }
-
-  const bestScore = scores[0].score;
-  return [...scores].sort((a, b) => {
-    const aAmbitious = isAmbitiousBidCandidate(a, bestScore);
-    const bAmbitious = isAmbitiousBidCandidate(b, bestScore);
-    if (aAmbitious !== bAmbitious) return aAmbitious ? -1 : 1;
-    if (aAmbitious && bAmbitious && a.action !== b.action) return b.action - a.action;
-    if (b.score !== a.score) return b.score - a.score;
-    return a.action - b.action;
-  });
-}
-
-function isAmbitiousBidCandidate(score: ScoredAction<number>, bestScore: number) {
-  return score.score > 0 && score.score >= bestScore - BID_AMBITION_SCORE_WINDOW;
-}
-
 function cardTrace(score: ScoredAction<Card>, chosenAction: BotDecisionAction): BotActionTrace {
   return {
     ...cardAction(score.action),
@@ -196,9 +189,13 @@ function runtimeTrace(args: {
     heuristic: {
       rolloutPolicy: runtimeChampionPolicyId,
       bidRolloutsPerCandidate: 4,
-      bidAmbitionScoreWindow: BID_AMBITION_SCORE_WINDOW,
+      bidSelection: "table_aware_expected_score",
+      maxRuntimeBidCandidates: MAX_RUNTIME_BID_CANDIDATES,
+      maxRuntimeCardCandidates: MAX_RUNTIME_CARD_CANDIDATES,
       rolloutsPerMove: 6,
       depthTricks: 2,
+      leafValueWeight: RUNTIME_LEAF_VALUE_WEIGHT,
+      endgameMaxCardsPerPlayer: RUNTIME_ENDGAME_MAX_CARDS_PER_PLAYER,
       utilityMode: "scored",
     },
   };
