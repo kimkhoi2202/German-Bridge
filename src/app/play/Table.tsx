@@ -181,6 +181,10 @@ export function cardFlightCompletionHoldMs(flightDurationSeconds: number, landin
   return LANDING_IMPACT_TOTAL_MS;
 }
 
+export function shouldTriggerLandingImpactShake(landingImpact: boolean) {
+  return landingImpact;
+}
+
 export function initialVisibleCardsForNewTrick(args: {
   hasExistingVisualTrick: boolean;
   incomingPlayCount: number;
@@ -1296,7 +1300,9 @@ function CardFlightSprite({
     }
 
     setHasLanded(true);
-    onImpactStart();
+    if (shouldTriggerLandingImpactShake(flight.landingImpact)) {
+      onImpactStart();
+    }
     completionTimerRef.current = window.setTimeout(() => {
       completionTimerRef.current = null;
       onComplete(flight.id, flight.playKey);
