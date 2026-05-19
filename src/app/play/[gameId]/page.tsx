@@ -436,9 +436,8 @@ function LiveGameContent() {
                   >
                     <Avatar name={seat?.name ?? `Seat ${seatIdx + 1}`} seed={seatIdx} size={36} />
                     <div className="gb-seat-copy">
-                      <div className="gb-seat-name">{seat?.name ?? `Seat ${seatIdx + 1}`}</div>
-                      <div className="gb-seat-meta" style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                        <span>{seat ? "Human" : "Open"}</span>
+                      <div className="gb-seat-name">
+                        <span>{seat?.name ?? `Seat ${seatIdx + 1}`}</span>
                         {seat && ratings?.ratingsBySeat?.[String(seatIdx)] && (
                           <RatingBadge
                             rating={ratings.ratingsBySeat[String(seatIdx)]!.rating}
@@ -447,6 +446,7 @@ function LiveGameContent() {
                           />
                         )}
                       </div>
+                      <div className="gb-seat-meta">{seat ? "Human" : "Open"}</div>
                     </div>
                   </button>
                 ))}

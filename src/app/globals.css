@@ -1554,8 +1554,16 @@ input:focus-visible {
   flex: 1;
 }
 
+.gb-seat-tile .gb-seat-copy {
+  text-align: center;
+}
+
 .gb-seat-tile .gb-seat-name {
   max-width: 100%;
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 6px;
   overflow: hidden;
   color: var(--text);
   font-size: 14px;
