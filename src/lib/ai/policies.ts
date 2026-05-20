@@ -170,7 +170,7 @@ export function scoreRolloutBidActions(
   const observation = createObservation(state, playerIdx);
   const candidates = filterCandidateBids(observation.legalBids, config.candidateBids);
   const endgameMemo = new Map<string, number>();
-  if (candidates.length <= 1 || config.bidRolloutsPerCandidate <= 0) {
+  if (candidates.length === 0 || config.bidRolloutsPerCandidate <= 0) {
     return [];
   }
 
@@ -229,7 +229,7 @@ export function scoreRolloutCardActions(
   const observation = createObservation(state, playerIdx);
   const candidates = filterCandidateCards(observation.legalCards, config.candidateCardKeys);
   const endgameMemo = new Map<string, number>();
-  if (candidates.length <= 1 || config.rolloutsPerMove <= 0 || config.depthTricks <= 0) {
+  if (candidates.length === 0 || config.rolloutsPerMove <= 0 || config.depthTricks <= 0) {
     return [];
   }
 

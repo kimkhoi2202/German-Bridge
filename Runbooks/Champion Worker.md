@@ -22,10 +22,11 @@ This prints the current Convex production worker URL, think budget, whether the 
 Terminal A:
 
 ```bash
-pnpm champion:worker:local --think-ms=30000
+pnpm champion:worker:local --think-ms=30000 --parallel-workers=auto
 ```
 
 This starts `bot-worker/server.ts` on `http://localhost:8080`. It reads the existing Convex production `CHAMPION_BOT_WORKER_SECRET` and passes it to the local worker without printing it.
+Use `--parallel-workers=1` to force the stable single-thread path. Use a number such as `--parallel-workers=6` to test a fixed worker-thread count.
 
 Terminal B, expose the local worker:
 

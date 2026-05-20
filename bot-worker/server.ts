@@ -3,9 +3,12 @@ import type { IncomingMessage } from "node:http";
 import type { GameState } from "../src/lib/game";
 import {
   DEFAULT_FULL_STRENGTH_THINK_MS,
+  chooseFullStrengthChampionBidWithTraceAsync,
+  chooseFullStrengthChampionCardWithTraceAsync,
   chooseFullStrengthChampionBidWithTrace,
   chooseFullStrengthChampionCardWithTrace,
 } from "../src/lib/ai/fullStrengthChampion";
+import { createWorkerThreadChampionScorer, resolveChampionParallelWorkers } from "./parallelChampionScorer";
 
 const port = Number.parseInt(process.env.PORT ?? "8080", 10);
 const secret = process.env.BOT_WORKER_SECRET;
@@ -13,6 +16,10 @@ const maxThinkMs = Number.parseInt(
   process.env.CHAMPION_FULL_STRENGTH_THINK_MS ?? String(DEFAULT_FULL_STRENGTH_THINK_MS),
   10,
 );
+const parallelWorkerCount = resolveChampionParallelWorkers(process.env.CHAMPION_PARALLEL_WORKERS);
+const parallelScorer = parallelWorkerCount > 1
+  ? createWorkerThreadChampionScorer({ workerCount: parallelWorkerCount })
+  : null;
 
 type DecideBody = {
   gameId: string;
@@ -79,7 +86,12 @@ async function handleRequest(req: Request) {
     }),
   );
   if (state.phase === "bidding") {
-    const decision = chooseFullStrengthChampionBidWithTrace(state, seatIdx, { thinkMs });
+    const decision = parallelScorer
+      ? await chooseFullStrengthChampionBidWithTraceAsync(state, seatIdx, {
+          thinkMs,
+          parallelScorer,
+        })
+      : chooseFullStrengthChampionBidWithTrace(state, seatIdx, { thinkMs });
     console.log(
       JSON.stringify({
         event: "champion_decision_completed",
@@ -106,7 +118,12 @@ async function handleRequest(req: Request) {
   }
 
   if (state.phase === "playing") {
-    const decision = chooseFullStrengthChampionCardWithTrace(state, seatIdx, { thinkMs });
+    const decision = parallelScorer
+      ? await chooseFullStrengthChampionCardWithTraceAsync(state, seatIdx, {
+          thinkMs,
+          parallelScorer,
+        })
+      : chooseFullStrengthChampionCardWithTrace(state, seatIdx, { thinkMs });
     console.log(
       JSON.stringify({
         event: "champion_decision_completed",
@@ -158,4 +175,19 @@ createServer(async (req, res) => {
   }
 }).listen(port, "0.0.0.0", () => {
   console.log(`Full-strength champion worker listening on :${port}`);
+  if (parallelScorer) {
+    console.log(`Parallel champion search enabled with ${parallelScorer.workerCount} worker threads`);
+  }
+});
+
+async function shutdown() {
+  if (parallelScorer) await parallelScorer.close();
+  process.exit(0);
+}
+
+process.once("SIGINT", () => {
+  void shutdown();
+});
+process.once("SIGTERM", () => {
+  void shutdown();
 });

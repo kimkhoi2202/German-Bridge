@@ -3,6 +3,7 @@ import { spawn, spawnSync } from "node:child_process";
 
 const DEFAULT_PORT = "8080";
 const DEFAULT_THINK_MS = "30000";
+const DEFAULT_PARALLEL_WORKERS = "1";
 
 function argValue(name, fallback) {
   const prefix = `${name}=`;
@@ -29,6 +30,10 @@ function convexEnvGet(name) {
 
 const port = argValue("--port", process.env.PORT ?? DEFAULT_PORT);
 const thinkMs = argValue("--think-ms", process.env.CHAMPION_FULL_STRENGTH_THINK_MS ?? DEFAULT_THINK_MS);
+const parallelWorkers = argValue(
+  "--parallel-workers",
+  process.env.CHAMPION_PARALLEL_WORKERS ?? DEFAULT_PARALLEL_WORKERS,
+);
 
 let secret;
 try {
@@ -43,6 +48,7 @@ try {
 console.log(`Starting local champion worker on http://localhost:${port}`);
 console.log(`Health check: http://localhost:${port}/health`);
 console.log(`Think budget: ${thinkMs}ms`);
+console.log(`Parallel workers: ${parallelWorkers}`);
 console.log("Using the existing Convex production worker secret without printing it.");
 
 const child = spawn("pnpm", ["tsx", "bot-worker/server.ts"], {
@@ -52,6 +58,7 @@ const child = spawn("pnpm", ["tsx", "bot-worker/server.ts"], {
     PORT: port,
     BOT_WORKER_SECRET: secret,
     CHAMPION_FULL_STRENGTH_THINK_MS: thinkMs,
+    CHAMPION_PARALLEL_WORKERS: parallelWorkers,
   },
 });
 

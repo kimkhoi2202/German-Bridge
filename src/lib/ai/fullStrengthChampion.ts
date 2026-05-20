@@ -14,6 +14,7 @@ import { createChampionSnapshotPolicy, createRolloutSearchPolicy } from "./polic
 import type { ScoredAction } from "./policies";
 import { rankExpectedBidScores } from "./bidRanking";
 import { createSeededRng } from "./rng";
+import type { SeededRng } from "./rng";
 
 export const fullStrengthChampionPolicyId =
   "full-strength-champion-tableaware-expectedscore-neuralleaf-endgame-rollout-scored";
@@ -48,12 +49,90 @@ export interface FullStrengthTelemetry {
   confidenceMargin: number;
   stopReason: "single" | "completed" | "confidence" | "equivalent" | "timeout" | "budget";
   timedOut: boolean;
+  parallelMode?: string;
+  parallelWorkers?: number;
+  parallelPasses?: number;
+  parallelTasks?: number;
+  parallelElapsedMs?: number;
+  workerElapsedMs?: number;
+  speedupEstimate?: number;
+  parallelFallbacks?: number;
+}
+
+export interface FullStrengthParallelPassStats {
+  mode: string;
+  workers: number;
+  tasks: number;
+  elapsedMs: number;
+  workerElapsedMs: number;
+}
+
+export interface FullStrengthParallelScoreResult<TAction> {
+  scores: ScoredAction<TAction>[];
+  stats: FullStrengthParallelPassStats;
+}
+
+export interface FullStrengthBidScoreRequest {
+  state: GameState;
+  playerIdx: number;
+  seed: string;
+  depth: number;
+  bidRolloutsPerCandidate: number;
+  candidateBids: readonly number[];
+}
+
+export interface FullStrengthPlayScoreRequest {
+  state: GameState;
+  playerIdx: number;
+  seed: string;
+  depth: number;
+  rolloutsPerMove: number;
+  candidateCardKeys: readonly string[];
+}
+
+export interface FullStrengthParallelScorer {
+  scoreBidActions: (
+    request: FullStrengthBidScoreRequest,
+  ) => Promise<FullStrengthParallelScoreResult<number>>;
+  scorePlayActions: (
+    request: FullStrengthPlayScoreRequest,
+  ) => Promise<FullStrengthParallelScoreResult<Card>>;
+}
+
+interface FullStrengthOptions {
+  thinkMs?: number;
+  now?: () => number;
+}
+
+interface FullStrengthAsyncOptions extends FullStrengthOptions {
+  parallelScorer?: FullStrengthParallelScorer;
+}
+
+interface MutableParallelStats {
+  mode: string | null;
+  workers: number;
+  passes: number;
+  tasks: number;
+  elapsedMs: number;
+  workerElapsedMs: number;
+  fallbacks: number;
+}
+
+interface FullStrengthParallelSummary {
+  mode: string;
+  workers: number;
+  passes: number;
+  tasks: number;
+  elapsedMs: number;
+  workerElapsedMs: number;
+  speedupEstimate: number;
+  fallbacks: number;
 }
 
 export function chooseFullStrengthChampionBidWithTrace(
   state: GameState,
   playerIdx: number,
-  options: { thinkMs?: number; now?: () => number } = {},
+  options: FullStrengthOptions = {},
 ): BotDecisionResult<number> & { telemetry: FullStrengthTelemetry } {
   const now = options.now ?? Date.now;
   const startedAt = now();
@@ -98,28 +177,14 @@ export function chooseFullStrengthChampionBidWithTrace(
         break;
       }
       const passStartedAt = now();
-      const policy = createRolloutSearchPolicy({
-        id: `${fullStrengthChampionPolicyId}-bid-depth${depth}-r${bidRolloutsPerCandidate}`,
-        rolloutsPerMove: MAX_PLAY_ROLLOUTS_PER_MOVE,
-        depthTricks: depth,
+      const scores = scoreBidPassSync({
+        state,
+        playerIdx,
+        rng: rng.fork(`depth:${depth}:r${bidRolloutsPerCandidate}`),
+        depth,
         bidRolloutsPerCandidate,
-        bidDepthTricks: depth,
         candidateBids: activeBids,
-        sharedBeliefSamples: true,
-        useChampionLeafValue: true,
-        leafValueWeight: CHAMPION_LEAF_VALUE_WEIGHT,
-        useEndgameSolver: true,
-        endgameMaxCardsPerPlayer: ENDGAME_SOLVER_MAX_CARDS_PER_PLAYER,
-        endgameMaxNodes: ENDGAME_SOLVER_MAX_NODES,
-        utilityMode: "scored",
-        fallback: createChampionSnapshotPolicy("full-strength-playout-champion"),
       });
-      const scores =
-        policy.scoreBidActions?.({
-          state,
-          playerIdx,
-          rng: rng.fork(`depth:${depth}:r${bidRolloutsPerCandidate}`),
-        }) ?? [];
       if (scores.length > 0) {
         for (const score of scores) scoreByBid.set(score.action, score);
         const rankedPass = rankExpectedBidScores(scores);
@@ -197,7 +262,7 @@ export function chooseFullStrengthChampionBidWithTrace(
 export function chooseFullStrengthChampionCardWithTrace(
   state: GameState,
   playerIdx: number,
-  options: { thinkMs?: number; now?: () => number } = {},
+  options: FullStrengthOptions = {},
 ): BotDecisionResult<Card> & { telemetry: FullStrengthTelemetry } {
   const now = options.now ?? Date.now;
   const startedAt = now();
@@ -242,28 +307,14 @@ export function chooseFullStrengthChampionCardWithTrace(
         break;
       }
       const passStartedAt = now();
-      const policy = createRolloutSearchPolicy({
-        id: `${fullStrengthChampionPolicyId}-play-depth${depth}-r${rolloutsPerMove}`,
+      const scores = scorePlayPassSync({
+        state,
+        playerIdx,
+        rng: rng.fork(`depth:${depth}:r${rolloutsPerMove}`),
+        depth,
         rolloutsPerMove,
-        depthTricks: depth,
-        bidRolloutsPerCandidate: MAX_BID_ROLLOUTS_PER_CANDIDATE,
-        bidDepthTricks: depth,
         candidateCardKeys: activeCardKeys,
-        sharedBeliefSamples: true,
-        useChampionLeafValue: true,
-        leafValueWeight: CHAMPION_LEAF_VALUE_WEIGHT,
-        useEndgameSolver: true,
-        endgameMaxCardsPerPlayer: ENDGAME_SOLVER_MAX_CARDS_PER_PLAYER,
-        endgameMaxNodes: ENDGAME_SOLVER_MAX_NODES,
-        utilityMode: "scored",
-        fallback: createChampionSnapshotPolicy("full-strength-playout-champion"),
       });
-      const scores =
-        policy.scorePlayActions?.({
-          state,
-          playerIdx,
-          rng: rng.fork(`depth:${depth}:r${rolloutsPerMove}`),
-        }) ?? [];
       if (scores.length > 0) {
         for (const score of scores) scoreByCardKey.set(score.action.key, score);
         activeCardKeys = topCardCandidates(
@@ -338,6 +389,276 @@ export function chooseFullStrengthChampionCardWithTrace(
   };
 }
 
+export async function chooseFullStrengthChampionBidWithTraceAsync(
+  state: GameState,
+  playerIdx: number,
+  options: FullStrengthAsyncOptions = {},
+): Promise<BotDecisionResult<number> & { telemetry: FullStrengthTelemetry }> {
+  const now = options.now ?? Date.now;
+  const startedAt = now();
+  const deadlineAt = startedAt + Math.max(1, options.thinkMs ?? DEFAULT_FULL_STRENGTH_THINK_MS);
+  const observation = createObservation(state, playerIdx);
+  const targetDepth = Math.max(1, state.tricksTotal);
+  const rng = createSeededRng(fullStrengthDecisionSeed(state, playerIdx, "bid"));
+  const parallelStats = createParallelStats();
+  let bestScores: ScoredAction<number>[] = [];
+  let maxDepthTried = 0;
+  let bestBidRolloutsPerCandidate = 0;
+  let lastPassElapsedMs = 0;
+  let activeBids: number[] | undefined;
+  const scoreByBid = new Map<number, ScoredAction<number>>();
+  let stopReason: FullStrengthTelemetry["stopReason"] = "budget";
+  let confidenceMargin = 0;
+
+  if (observation.legalBids.length === 1) {
+    const action = observation.legalBids[0];
+    const chosenAction = bidAction(action);
+    const singleTelemetry = telemetry(startedAt, now(), 0, targetDepth, true, {
+      rolloutsPerMove: 0,
+      bidRolloutsPerCandidate: 0,
+    }, { confidenceMargin: 0, stopReason: "single" });
+    return {
+      action,
+      trace: fullStrengthTrace({
+        decisionKind: "bid",
+        chosenAction,
+        legalActionCount: 1,
+        legalActions: [{ ...chosenAction, score: 0, isChosen: true }],
+        telemetry: singleTelemetry,
+      }),
+      telemetry: singleTelemetry,
+    };
+  }
+
+  bidSearch:
+  for (const bidRolloutsPerCandidate of BID_ROLLOUT_STEPS) {
+    for (let depth = Math.min(MIN_DEPTH_TRICKS, targetDepth); depth <= targetDepth; depth += 1) {
+      if (now() >= deadlineAt && bestScores.length > 0) break;
+      if (bestScores.length > 0 && lastPassElapsedMs > 0 && now() + lastPassElapsedMs > deadlineAt) {
+        break;
+      }
+      const passStartedAt = now();
+      const scores = await scoreBidPassAsync({
+        state,
+        playerIdx,
+        rng: rng.fork(`depth:${depth}:r${bidRolloutsPerCandidate}`),
+        depth,
+        bidRolloutsPerCandidate,
+        candidateBids: activeBids,
+        legalBids: observation.legalBids,
+        parallelScorer: options.parallelScorer,
+        parallelStats,
+      });
+      if (scores.length > 0) {
+        for (const score of scores) scoreByBid.set(score.action, score);
+        const rankedPass = rankExpectedBidScores(scores);
+        activeBids = topBidCandidates(
+          rankedPass,
+          activeBids ?? observation.legalBids,
+          BID_PROGRESSIVE_CANDIDATES,
+        );
+        bestScores = rankExpectedBidScores(
+          observation.legalBids.flatMap((bid) => {
+            const score = scoreByBid.get(bid);
+            return score ? [score] : [];
+          }),
+        );
+        maxDepthTried = depth;
+        bestBidRolloutsPerCandidate = bidRolloutsPerCandidate;
+        const confidence = bidConfidence(
+          bestScores,
+          maxDepthTried,
+          targetDepth,
+          bidRolloutsPerCandidate,
+        );
+        confidenceMargin = Math.max(confidenceMargin, confidence.margin);
+        if (confidence.canStop) {
+          stopReason = "confidence";
+          break bidSearch;
+        }
+      }
+      lastPassElapsedMs = Math.max(1, now() - passStartedAt);
+    }
+    if (now() >= deadlineAt && bestScores.length > 0) break;
+  }
+
+  const best = bestScores[0];
+  const completedFullDepth = maxDepthTried >= targetDepth;
+  if (completedFullDepth) {
+    stopReason = "completed";
+  } else if (now() >= deadlineAt) {
+    stopReason = "timeout";
+  }
+  const finalTelemetry = telemetry(
+    startedAt,
+    now(),
+    maxDepthTried,
+    targetDepth,
+    completedFullDepth,
+    {
+      rolloutsPerMove: MAX_PLAY_ROLLOUTS_PER_MOVE,
+      bidRolloutsPerCandidate: bestBidRolloutsPerCandidate,
+    },
+    { confidenceMargin, stopReason },
+    parallelSummary(parallelStats),
+  );
+  if (!best) {
+    const fallback = chooseBidWithTrace(observation);
+    return {
+      ...fallback,
+      telemetry: finalTelemetry,
+    };
+  }
+
+  const chosenAction = bidAction(best.action);
+  return {
+    action: best.action,
+    trace: fullStrengthTrace({
+      decisionKind: "bid",
+      chosenAction,
+      legalActionCount: observation.legalBids.length,
+      legalActions: bestScores.map((score) => bidTrace(score, chosenAction)),
+      telemetry: finalTelemetry,
+    }),
+    telemetry: finalTelemetry,
+  };
+}
+
+export async function chooseFullStrengthChampionCardWithTraceAsync(
+  state: GameState,
+  playerIdx: number,
+  options: FullStrengthAsyncOptions = {},
+): Promise<BotDecisionResult<Card> & { telemetry: FullStrengthTelemetry }> {
+  const now = options.now ?? Date.now;
+  const startedAt = now();
+  const deadlineAt = startedAt + Math.max(1, options.thinkMs ?? DEFAULT_FULL_STRENGTH_THINK_MS);
+  const observation = createObservation(state, playerIdx);
+  const targetDepth = Math.max(1, state.tricksTotal - state.trickIdx);
+  const rng = createSeededRng(fullStrengthDecisionSeed(state, playerIdx, "play"));
+  const parallelStats = createParallelStats();
+  let bestScores: ScoredAction<Card>[] = [];
+  let maxDepthTried = 0;
+  let bestRolloutsPerMove = 0;
+  let lastPassElapsedMs = 0;
+  let activeCardKeys: string[] | undefined;
+  const scoreByCardKey = new Map<string, ScoredAction<Card>>();
+  let stopReason: FullStrengthTelemetry["stopReason"] = "budget";
+  let confidenceMargin = 0;
+
+  if (observation.legalCards.length === 1) {
+    const action = observation.legalCards[0];
+    const chosenAction = cardAction(action);
+    const singleTelemetry = telemetry(startedAt, now(), 0, targetDepth, true, {
+      rolloutsPerMove: 0,
+      bidRolloutsPerCandidate: 0,
+    }, { confidenceMargin: 0, stopReason: "single" });
+    return {
+      action,
+      trace: fullStrengthTrace({
+        decisionKind: "card",
+        chosenAction,
+        legalActionCount: 1,
+        legalActions: [{ ...chosenAction, score: 0, isChosen: true }],
+        telemetry: singleTelemetry,
+      }),
+      telemetry: singleTelemetry,
+    };
+  }
+
+  playSearch:
+  for (const rolloutsPerMove of PLAY_ROLLOUT_STEPS) {
+    for (let depth = Math.min(MIN_DEPTH_TRICKS, targetDepth); depth <= targetDepth; depth += 1) {
+      if (now() >= deadlineAt && bestScores.length > 0) break;
+      if (bestScores.length > 0 && lastPassElapsedMs > 0 && now() + lastPassElapsedMs > deadlineAt) {
+        break;
+      }
+      const passStartedAt = now();
+      const scores = await scorePlayPassAsync({
+        state,
+        playerIdx,
+        rng: rng.fork(`depth:${depth}:r${rolloutsPerMove}`),
+        depth,
+        rolloutsPerMove,
+        candidateCardKeys: activeCardKeys,
+        legalCardKeys: observation.legalCards.map((card) => card.key),
+        parallelScorer: options.parallelScorer,
+        parallelStats,
+      });
+      if (scores.length > 0) {
+        for (const score of scores) scoreByCardKey.set(score.action.key, score);
+        activeCardKeys = topCardCandidates(
+          scores,
+          activeCardKeys ?? observation.legalCards.map((card) => card.key),
+          PLAY_PROGRESSIVE_CANDIDATES,
+        );
+        bestScores = observation.legalCards.flatMap((card) => {
+          const score = scoreByCardKey.get(card.key);
+          return score ? [score] : [];
+        }).sort((a, b) => {
+          if (b.score !== a.score) return b.score - a.score;
+          return cardStrength(a.action) - cardStrength(b.action);
+        });
+        maxDepthTried = depth;
+        bestRolloutsPerMove = rolloutsPerMove;
+        const confidence = playConfidence(
+          bestScores,
+          maxDepthTried,
+          targetDepth,
+          rolloutsPerMove,
+        );
+        confidenceMargin = Math.max(confidenceMargin, confidence.margin);
+        if (confidence.canStop) {
+          stopReason = confidence.reason;
+          break playSearch;
+        }
+      }
+      lastPassElapsedMs = Math.max(1, now() - passStartedAt);
+    }
+    if (now() >= deadlineAt && bestScores.length > 0) break;
+  }
+
+  const best = bestScores[0];
+  const completedFullDepth = maxDepthTried >= targetDepth;
+  if (completedFullDepth) {
+    stopReason = "completed";
+  } else if (now() >= deadlineAt) {
+    stopReason = "timeout";
+  }
+  const finalTelemetry = telemetry(
+    startedAt,
+    now(),
+    maxDepthTried,
+    targetDepth,
+    completedFullDepth,
+    {
+      rolloutsPerMove: bestRolloutsPerMove,
+      bidRolloutsPerCandidate: MAX_BID_ROLLOUTS_PER_CANDIDATE,
+    },
+    { confidenceMargin, stopReason },
+    parallelSummary(parallelStats),
+  );
+  if (!best) {
+    const fallback = chooseCardWithTrace(observation);
+    return {
+      ...fallback,
+      telemetry: finalTelemetry,
+    };
+  }
+
+  const chosenAction = cardAction(best.action);
+  return {
+    action: best.action,
+    trace: fullStrengthTrace({
+      decisionKind: "card",
+      chosenAction,
+      legalActionCount: observation.legalCards.length,
+      legalActions: bestScores.map((score) => cardTrace(score, chosenAction)),
+      telemetry: finalTelemetry,
+    }),
+    telemetry: finalTelemetry,
+  };
+}
+
 function telemetry(
   startedAt: number,
   finishedAt: number,
@@ -346,6 +667,7 @@ function telemetry(
   completedFullDepth: boolean,
   rollouts: { rolloutsPerMove: number; bidRolloutsPerCandidate: number },
   result: { confidenceMargin: number; stopReason: FullStrengthTelemetry["stopReason"] },
+  parallel?: FullStrengthParallelSummary | null,
 ): FullStrengthTelemetry {
   return {
     elapsedMs: Math.max(0, finishedAt - startedAt),
@@ -357,6 +679,186 @@ function telemetry(
     confidenceMargin: finiteScore(result.confidenceMargin),
     stopReason: result.stopReason,
     timedOut: result.stopReason === "timeout" || result.stopReason === "budget",
+    ...(parallel
+      ? {
+          parallelMode: parallel.mode,
+          parallelWorkers: parallel.workers,
+          parallelPasses: parallel.passes,
+          parallelTasks: parallel.tasks,
+          parallelElapsedMs: parallel.elapsedMs,
+          workerElapsedMs: parallel.workerElapsedMs,
+          speedupEstimate: parallel.speedupEstimate,
+          parallelFallbacks: parallel.fallbacks,
+        }
+      : {}),
+  };
+}
+
+function scoreBidPassSync(args: {
+  state: GameState;
+  playerIdx: number;
+  rng: SeededRng;
+  depth: number;
+  bidRolloutsPerCandidate: number;
+  candidateBids?: readonly number[];
+}): ScoredAction<number>[] {
+  const policy = createRolloutSearchPolicy({
+    id: `${fullStrengthChampionPolicyId}-bid-depth${args.depth}-r${args.bidRolloutsPerCandidate}`,
+    rolloutsPerMove: MAX_PLAY_ROLLOUTS_PER_MOVE,
+    depthTricks: args.depth,
+    bidRolloutsPerCandidate: args.bidRolloutsPerCandidate,
+    bidDepthTricks: args.depth,
+    candidateBids: args.candidateBids,
+    sharedBeliefSamples: true,
+    useChampionLeafValue: true,
+    leafValueWeight: CHAMPION_LEAF_VALUE_WEIGHT,
+    useEndgameSolver: true,
+    endgameMaxCardsPerPlayer: ENDGAME_SOLVER_MAX_CARDS_PER_PLAYER,
+    endgameMaxNodes: ENDGAME_SOLVER_MAX_NODES,
+    utilityMode: "scored",
+    fallback: createChampionSnapshotPolicy("full-strength-playout-champion"),
+  });
+  return policy.scoreBidActions?.({
+    state: args.state,
+    playerIdx: args.playerIdx,
+    rng: args.rng,
+  }) ?? [];
+}
+
+function scorePlayPassSync(args: {
+  state: GameState;
+  playerIdx: number;
+  rng: SeededRng;
+  depth: number;
+  rolloutsPerMove: number;
+  candidateCardKeys?: readonly string[];
+}): ScoredAction<Card>[] {
+  const policy = createRolloutSearchPolicy({
+    id: `${fullStrengthChampionPolicyId}-play-depth${args.depth}-r${args.rolloutsPerMove}`,
+    rolloutsPerMove: args.rolloutsPerMove,
+    depthTricks: args.depth,
+    bidRolloutsPerCandidate: MAX_BID_ROLLOUTS_PER_CANDIDATE,
+    bidDepthTricks: args.depth,
+    candidateCardKeys: args.candidateCardKeys,
+    sharedBeliefSamples: true,
+    useChampionLeafValue: true,
+    leafValueWeight: CHAMPION_LEAF_VALUE_WEIGHT,
+    useEndgameSolver: true,
+    endgameMaxCardsPerPlayer: ENDGAME_SOLVER_MAX_CARDS_PER_PLAYER,
+    endgameMaxNodes: ENDGAME_SOLVER_MAX_NODES,
+    utilityMode: "scored",
+    fallback: createChampionSnapshotPolicy("full-strength-playout-champion"),
+  });
+  return policy.scorePlayActions?.({
+    state: args.state,
+    playerIdx: args.playerIdx,
+    rng: args.rng,
+  }) ?? [];
+}
+
+async function scoreBidPassAsync(args: {
+  state: GameState;
+  playerIdx: number;
+  rng: SeededRng;
+  depth: number;
+  bidRolloutsPerCandidate: number;
+  candidateBids?: readonly number[];
+  legalBids: readonly number[];
+  parallelScorer?: FullStrengthParallelScorer;
+  parallelStats: MutableParallelStats;
+}): Promise<ScoredAction<number>[]> {
+  const candidateBids = args.candidateBids ?? args.legalBids;
+  if (args.parallelScorer && candidateBids.length > 1) {
+    try {
+      const result = await args.parallelScorer.scoreBidActions({
+        state: args.state,
+        playerIdx: args.playerIdx,
+        seed: args.rng.seed,
+        depth: args.depth,
+        bidRolloutsPerCandidate: args.bidRolloutsPerCandidate,
+        candidateBids,
+      });
+      recordParallelPass(args.parallelStats, result.stats);
+      return rankExpectedBidScores(result.scores);
+    } catch {
+      args.parallelStats.fallbacks += 1;
+    }
+  }
+  return scoreBidPassSync(args);
+}
+
+async function scorePlayPassAsync(args: {
+  state: GameState;
+  playerIdx: number;
+  rng: SeededRng;
+  depth: number;
+  rolloutsPerMove: number;
+  candidateCardKeys?: readonly string[];
+  legalCardKeys: readonly string[];
+  parallelScorer?: FullStrengthParallelScorer;
+  parallelStats: MutableParallelStats;
+}): Promise<ScoredAction<Card>[]> {
+  const candidateCardKeys = args.candidateCardKeys ?? args.legalCardKeys;
+  if (args.parallelScorer && candidateCardKeys.length > 1) {
+    try {
+      const result = await args.parallelScorer.scorePlayActions({
+        state: args.state,
+        playerIdx: args.playerIdx,
+        seed: args.rng.seed,
+        depth: args.depth,
+        rolloutsPerMove: args.rolloutsPerMove,
+        candidateCardKeys,
+      });
+      recordParallelPass(args.parallelStats, result.stats);
+      return sortPlayScores(result.scores);
+    } catch {
+      args.parallelStats.fallbacks += 1;
+    }
+  }
+  return scorePlayPassSync(args);
+}
+
+function sortPlayScores(scores: ScoredAction<Card>[]) {
+  return [...scores].sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    return cardStrength(a.action) - cardStrength(b.action);
+  });
+}
+
+function createParallelStats(): MutableParallelStats {
+  return {
+    mode: null,
+    workers: 0,
+    passes: 0,
+    tasks: 0,
+    elapsedMs: 0,
+    workerElapsedMs: 0,
+    fallbacks: 0,
+  };
+}
+
+function recordParallelPass(stats: MutableParallelStats, pass: FullStrengthParallelPassStats) {
+  stats.mode = pass.mode;
+  stats.workers = Math.max(stats.workers, pass.workers);
+  stats.passes += 1;
+  stats.tasks += pass.tasks;
+  stats.elapsedMs += Math.max(0, pass.elapsedMs);
+  stats.workerElapsedMs += Math.max(0, pass.workerElapsedMs);
+}
+
+function parallelSummary(stats: MutableParallelStats): FullStrengthParallelSummary | null {
+  if (stats.passes === 0 && stats.fallbacks === 0) return null;
+  const elapsedMs = Math.max(0, Math.round(stats.elapsedMs));
+  const workerElapsedMs = Math.max(0, Math.round(stats.workerElapsedMs));
+  return {
+    mode: stats.mode ?? "worker_threads",
+    workers: stats.workers,
+    passes: stats.passes,
+    tasks: stats.tasks,
+    elapsedMs,
+    workerElapsedMs,
+    speedupEstimate: elapsedMs > 0 ? finiteScore(workerElapsedMs / elapsedMs) : 0,
+    fallbacks: stats.fallbacks,
   };
 }
 
@@ -519,6 +1021,14 @@ function fullStrengthTrace(args: {
       confidenceDepthFraction: CONFIDENCE_DEPTH_FRACTION,
       minConfidentBidRolloutsPerCandidate: MIN_CONFIDENT_BID_ROLLOUTS_PER_CANDIDATE,
       minConfidentPlayRolloutsPerMove: MIN_CONFIDENT_PLAY_ROLLOUTS_PER_MOVE,
+      parallelMode: args.telemetry.parallelMode ?? null,
+      parallelWorkers: args.telemetry.parallelWorkers ?? 0,
+      parallelPasses: args.telemetry.parallelPasses ?? 0,
+      parallelTasks: args.telemetry.parallelTasks ?? 0,
+      parallelElapsedMs: args.telemetry.parallelElapsedMs ?? 0,
+      workerElapsedMs: args.telemetry.workerElapsedMs ?? 0,
+      speedupEstimate: args.telemetry.speedupEstimate ?? 0,
+      parallelFallbacks: args.telemetry.parallelFallbacks ?? 0,
       stopReason: args.telemetry.stopReason,
       elapsedMs: args.telemetry.elapsedMs,
       bidSelection: "expected_score",
