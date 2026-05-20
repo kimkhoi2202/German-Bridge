@@ -3,6 +3,7 @@
 import { useConvexAuth, useQuery } from "convex/react";
 import { useEffect } from "react";
 import { api } from "../../convex/_generated/api";
+import { botMoodForFrontend } from "@/lib/botOptions";
 import { useSettings } from "@/store/settings";
 
 export function BackendSettingsBridge() {
@@ -26,7 +27,7 @@ export function BackendSettingsBridge() {
     set("defaultPlayers", settings.defaultPlayers);
     set("defaultDecks", settings.defaultDecks);
     set("defaultTricksPerHand", settings.defaultTricksPerHand);
-    set("defaultBotMood", settings.defaultBotMood);
+    set("defaultBotMood", botMoodForFrontend(settings.defaultBotMood));
   }, [settings, set]);
 
   return null;

@@ -10,16 +10,10 @@ import { RatingBadge } from "@/components/RatingBadge";
 import { useBoundedNumberInput } from "@/components/useBoundedNumberInput";
 import { MAX_DECKS, maxTricks } from "@/lib/cards";
 import type { Personality } from "@/lib/bot";
+import { botMoodForFrontend, getBotMoodOptions } from "@/lib/botOptions";
 import { useGameViewportLock } from "./useGameViewportLock";
 
-const MOODS: { id: Personality; label: string }[] = [
-  { id: "cautious", label: "Cautious" },
-  { id: "mixed", label: "Mixed" },
-  { id: "aggressive", label: "Aggressive" },
-  { id: "champion", label: "Champion" },
-  { id: "gpt", label: "GPT" },
-  { id: "gemini", label: "Gemini" },
-];
+const MOODS = getBotMoodOptions();
 
 export default function LobbyPage() {
   return (
@@ -52,7 +46,7 @@ function LobbyContent() {
     setDecks(settings.defaultDecks);
     setStartingTricks(settings.defaultStartingTricksPerHand ?? 1);
     setTricks(settings.defaultTricksPerHand);
-    setBotMood(settings.defaultBotMood);
+    setBotMood(botMoodForFrontend(settings.defaultBotMood));
   }, [settings]);
 
   const max = Math.max(1, maxTricks(playerCount, decks));
@@ -79,7 +73,7 @@ function LobbyContent() {
         decks,
         startingTricksPerHand: safeStartingTricks,
         tricksPerHand: safeTricks,
-        botMood,
+        botMood: botMoodForFrontend(botMood),
       });
       router.push(`/play/${room.gameId}`);
     } catch (err) {

@@ -8,6 +8,7 @@ import { AuthGate } from "@/components/AuthGate";
 import { Button } from "@/components/base/buttons/button";
 import { useBoundedNumberInput } from "@/components/useBoundedNumberInput";
 import type { Personality } from "@/lib/bot";
+import { botMoodForFrontend, getBotMoodOptions } from "@/lib/botOptions";
 import { MAX_DECKS, maxTricks } from "@/lib/cards";
 import { useSettings, type CardBack, type TableLayout, type Theme } from "@/store/settings";
 import { useGameViewportLock } from "../useGameViewportLock";
@@ -36,7 +37,7 @@ function toSettingsDraft(settings: SettingsDraft): SettingsDraft {
     defaultDecks: settings.defaultDecks,
     defaultStartingTricksPerHand: settings.defaultStartingTricksPerHand ?? 1,
     defaultTricksPerHand: settings.defaultTricksPerHand,
-    defaultBotMood: settings.defaultBotMood,
+    defaultBotMood: botMoodForFrontend(settings.defaultBotMood),
   };
 }
 
@@ -54,14 +55,7 @@ const LAYOUTS: { id: TableLayout; label: string }[] = [
   { id: "salon", label: "Salon" },
   { id: "pad", label: "Card-pad" },
 ];
-const MOODS: { id: Personality; label: string }[] = [
-  { id: "cautious", label: "Cautious" },
-  { id: "mixed", label: "Mixed" },
-  { id: "aggressive", label: "Aggressive" },
-  { id: "champion", label: "Champion" },
-  { id: "gpt", label: "GPT" },
-  { id: "gemini", label: "Gemini" },
-];
+const MOODS = getBotMoodOptions();
 
 export default function SettingsPage() {
   return (

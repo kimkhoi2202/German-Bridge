@@ -7,6 +7,7 @@ import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { AuthGate } from "@/components/AuthGate";
 import type { Personality } from "@/lib/bot";
+import { botMoodForFrontend, getBotMoodOptions } from "@/lib/botOptions";
 import type { Card } from "@/lib/cards";
 import { playCard as applyLocalPlayCard, type GameState } from "@/lib/game";
 import { Avatar } from "@/components/Avatar";
@@ -25,14 +26,7 @@ import {
   canSendPlayCardIntent,
 } from "./playCardIntent";
 
-const MOODS: { id: Personality; label: string }[] = [
-  { id: "cautious", label: "Cautious" },
-  { id: "mixed", label: "Mixed" },
-  { id: "aggressive", label: "Aggressive" },
-  { id: "champion", label: "Champion" },
-  { id: "gpt", label: "GPT" },
-  { id: "gemini", label: "Gemini" },
-];
+const MOODS = getBotMoodOptions();
 
 function optimisticHumanPlayState(state: GameState | null | undefined, card: Card): GameState | null {
   if (!state || state.phase !== "playing" || state.turnIdx !== 0 || state.trickWinner != null) {
@@ -116,7 +110,7 @@ function LiveGameContent() {
 
   useEffect(() => {
     if (data?.game.status === "setup" && data.game.defaultBotMood) {
-      setBotMood(data.game.defaultBotMood);
+      setBotMood(botMoodForFrontend(data.game.defaultBotMood));
     }
   }, [data?.game.defaultBotMood, data?.game.status]);
 
@@ -508,7 +502,7 @@ function LiveGameContent() {
                 <Button
                   className="gb-deal-button"
                   size="md"
-                  onClick={() => run(() => startRoom({ gameId, botMood }))}
+                  onClick={() => run(() => startRoom({ gameId, botMood: botMoodForFrontend(botMood) }))}
                 >
                   Start game
                 </Button>

@@ -4,6 +4,7 @@
 import { create } from "zustand";
 import { persist, createJSONStorage } from "zustand/middleware";
 import type { Personality } from "@/lib/bot";
+import { botMoodForFrontend } from "@/lib/botOptions";
 import {
   clampDecks,
   clampPlayers,
@@ -105,7 +106,9 @@ export function sanitizeSettings(value: Partial<Settings> | undefined): Settings
     defaultDecks,
     defaultStartingTricksPerHand,
     defaultTricksPerHand,
-    defaultBotMood: sanitizePersonality(value?.defaultBotMood, DEFAULTS.defaultBotMood),
+    defaultBotMood: botMoodForFrontend(
+      sanitizePersonality(value?.defaultBotMood, DEFAULTS.defaultBotMood),
+    ),
     playerName: sanitizePlayerName(value?.playerName, DEFAULTS.playerName),
   };
 }
