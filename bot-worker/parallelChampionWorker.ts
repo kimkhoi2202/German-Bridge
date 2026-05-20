@@ -13,6 +13,7 @@ type BidTask = {
   seed: string;
   depth: number;
   bidRolloutsPerCandidate: number;
+  rolloutStartIndex?: number;
   candidateBids: number[];
 };
 
@@ -24,6 +25,7 @@ type PlayTask = {
   seed: string;
   depth: number;
   rolloutsPerMove: number;
+  rolloutStartIndex?: number;
   candidateCardKeys: string[];
 };
 
@@ -72,6 +74,7 @@ function scoreBidTask(task: BidTask) {
       id: `parallel-bid-depth${task.depth}-r${task.bidRolloutsPerCandidate}`,
       rolloutsPerMove: 24,
       bidRolloutsPerCandidate: task.bidRolloutsPerCandidate,
+      rolloutStartIndex: task.rolloutStartIndex,
       candidateBids: task.candidateBids,
     },
   );
@@ -89,6 +92,7 @@ function scorePlayTask(task: PlayTask) {
       id: `parallel-play-depth${task.depth}-r${task.rolloutsPerMove}`,
       rolloutsPerMove: task.rolloutsPerMove,
       bidRolloutsPerCandidate: 12,
+      rolloutStartIndex: task.rolloutStartIndex,
       candidateCardKeys: task.candidateCardKeys,
     },
   );

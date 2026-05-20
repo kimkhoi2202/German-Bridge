@@ -26,7 +26,9 @@ pnpm champion:worker:local --think-ms=30000 --parallel-workers=auto
 ```
 
 This starts `bot-worker/server.ts` on `http://localhost:8080`. It reads the existing Convex production `CHAMPION_BOT_WORKER_SECRET` and passes it to the local worker without printing it.
-Use `--parallel-workers=1` to force the stable single-thread path. Use a number such as `--parallel-workers=6` to test a fixed worker-thread count.
+Use `--parallel-workers=1` to force the stable single-thread path. Use a number such as `--parallel-workers=12` or `--parallel-workers=16` to test a fixed worker-thread count. `auto` uses the machine's available CPU parallelism up to the worker's safety cap.
+
+Parallel search splits both candidate actions and rollout samples, so high-core local machines can still help on turns with only a few legal bids or cards.
 
 Terminal B, expose the local worker:
 

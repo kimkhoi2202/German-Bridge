@@ -17,11 +17,13 @@ type TaskPayload =
       id: number;
       kind: "bid";
       candidateBids: number[];
+      rolloutStartIndex?: number;
     })
   | (FullStrengthPlayScoreRequest & {
       id: number;
       kind: "play";
       candidateCardKeys: string[];
+      rolloutStartIndex?: number;
     });
 
 type TaskResponse<TAction> =
@@ -39,7 +41,7 @@ type TaskResponse<TAction> =
     };
 
 const WORKER_MODE = "worker_threads";
-const MAX_AUTO_WORKERS = 8;
+const MAX_AUTO_WORKERS = 16;
 
 let nextTaskId = 1;
 
@@ -124,13 +126,16 @@ class WorkerThreadChampionScorer implements FullStrengthParallelScorer {
   async scoreBidActions(
     request: FullStrengthBidScoreRequest,
   ): Promise<FullStrengthParallelScoreResult<number>> {
-    const chunks = chunkItems([...request.candidateBids], this.workerCount);
+    const chunks = chunkRolloutWork([...request.candidateBids], request.bidRolloutsPerCandidate, this.workerCount);
     const result = await this.runChunks<number>(
-      chunks.map((candidateBids) => ({
+      chunks.map((chunk) => ({
         ...request,
         kind: "bid" as const,
-        candidateBids,
+        candidateBids: chunk.items,
+        bidRolloutsPerCandidate: chunk.rolloutCount,
+        rolloutStartIndex: chunk.rolloutStartIndex,
       })),
+      (action) => String(action),
     );
     return result;
   }
@@ -138,13 +143,16 @@ class WorkerThreadChampionScorer implements FullStrengthParallelScorer {
   async scorePlayActions(
     request: FullStrengthPlayScoreRequest,
   ): Promise<FullStrengthParallelScoreResult<Card>> {
-    const chunks = chunkItems([...request.candidateCardKeys], this.workerCount);
+    const chunks = chunkRolloutWork([...request.candidateCardKeys], request.rolloutsPerMove, this.workerCount);
     const result = await this.runChunks<Card>(
-      chunks.map((candidateCardKeys) => ({
+      chunks.map((chunk) => ({
         ...request,
         kind: "play" as const,
-        candidateCardKeys,
+        candidateCardKeys: chunk.items,
+        rolloutsPerMove: chunk.rolloutCount,
+        rolloutStartIndex: chunk.rolloutStartIndex,
       })),
+      (action) => action.key,
     );
     return result;
   }
@@ -155,16 +163,45 @@ class WorkerThreadChampionScorer implements FullStrengthParallelScorer {
 
   private async runChunks<TAction>(
     payloads: Omit<TaskPayload, "id">[],
+    actionKey: (action: TAction) => string,
   ): Promise<FullStrengthParallelScoreResult<TAction>> {
     const startedAt = Date.now();
-    const responses = await Promise.all(payloads.map((payload) => this.runTask(payload)));
-    const scores: ScoredAction<TAction>[] = [];
+    const responses = await Promise.all(
+      payloads.map(async (payload) => ({
+        response: await this.runTask(payload),
+        rolloutWeight: rolloutWeight(payload),
+      })),
+    );
+    const scoreByAction = new Map<string, {
+      action: TAction;
+      weightedScore: number;
+      weight: number;
+    }>();
     let workerElapsedMs = 0;
-    for (const response of responses) {
+    for (const { response, rolloutWeight } of responses) {
       workerElapsedMs += response.elapsedMs;
       if (!response.ok) throw new Error(response.error);
-      scores.push(...response.scores as ScoredAction<TAction>[]);
+      for (const score of response.scores as ScoredAction<TAction>[]) {
+        const key = actionKey(score.action);
+        const current = scoreByAction.get(key);
+        if (current) {
+          current.weightedScore += score.score * rolloutWeight;
+          current.weight += rolloutWeight;
+        } else {
+          scoreByAction.set(key, {
+            action: score.action,
+            weightedScore: score.score * rolloutWeight,
+            weight: rolloutWeight,
+          });
+        }
+      }
     }
+    const scores = [...scoreByAction.values()]
+      .map(({ action, weightedScore, weight }) => ({
+        action,
+        score: weight > 0 ? weightedScore / weight : 0,
+      }))
+      .sort((a, b) => b.score - a.score);
     return {
       scores,
       stats: {
@@ -191,6 +228,51 @@ function chunkItems<T>(items: T[], maxChunks: number) {
     chunks[index % chunkCount].push(item);
   });
   return chunks.filter((chunk) => chunk.length > 0);
+}
+
+function chunkRolloutWork<T>(items: T[], rolloutCount: number, maxTasks: number) {
+  const sanitizedRolloutCount = Math.max(1, Math.trunc(rolloutCount));
+  if (items.length === 0) {
+    return [] as Array<{ items: T[]; rolloutStartIndex: number; rolloutCount: number }>;
+  }
+  if (items.length >= maxTasks) {
+    return chunkItems(items, maxTasks).map((chunk) => ({
+      items: chunk,
+      rolloutStartIndex: 0,
+      rolloutCount: sanitizedRolloutCount,
+    }));
+  }
+
+  const chunksPerItem = Math.max(1, Math.floor(maxTasks / items.length));
+  return items.flatMap((item) =>
+    splitRolloutRange(sanitizedRolloutCount, chunksPerItem).map((range) => ({
+      items: [item],
+      rolloutStartIndex: range.start,
+      rolloutCount: range.count,
+    })),
+  );
+}
+
+function splitRolloutRange(rolloutCount: number, maxChunks: number) {
+  const chunkCount = Math.max(1, Math.min(maxChunks, rolloutCount));
+  const base = Math.floor(rolloutCount / chunkCount);
+  const extra = rolloutCount % chunkCount;
+  let start = 0;
+  return Array.from({ length: chunkCount }, (_, index) => {
+    const count = base + (index < extra ? 1 : 0);
+    const range = { start, count };
+    start += count;
+    return range;
+  });
+}
+
+function rolloutWeight(payload: Omit<TaskPayload, "id">) {
+  if (payload.kind === "bid") {
+    const bidPayload = payload as Omit<Extract<TaskPayload, { kind: "bid" }>, "id">;
+    return Math.max(1, Math.trunc(bidPayload.bidRolloutsPerCandidate));
+  }
+  const playPayload = payload as Omit<Extract<TaskPayload, { kind: "play" }>, "id">;
+  return Math.max(1, Math.trunc(playPayload.rolloutsPerMove));
 }
 
 function workerScriptUrl() {

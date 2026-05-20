@@ -92,6 +92,7 @@ export interface RolloutSearchOptions {
   candidateBids?: readonly number[];
   candidateCardKeys?: readonly string[];
   sharedBeliefSamples?: boolean;
+  rolloutStartIndex?: number;
   useChampionLeafValue?: boolean;
   leafValueWeight?: number;
   useEndgameSolver?: boolean;
@@ -129,6 +130,7 @@ interface NormalizedRolloutSearchOptions {
   candidateBids?: readonly number[];
   candidateCardKeys?: readonly string[];
   sharedBeliefSamples: boolean;
+  rolloutStartIndex: number;
   useChampionLeafValue: boolean;
   leafValueWeight: number;
   useEndgameSolver: boolean;
@@ -152,6 +154,7 @@ function normalizeRolloutSearchOptions(options: RolloutSearchOptions): Normalize
     candidateBids: options.candidateBids,
     candidateCardKeys: options.candidateCardKeys,
     sharedBeliefSamples: options.sharedBeliefSamples ?? true,
+    rolloutStartIndex: Math.max(0, Math.trunc(options.rolloutStartIndex ?? 0)),
     useChampionLeafValue: options.useChampionLeafValue ?? false,
     leafValueWeight: clamp01(options.leafValueWeight ?? 0),
     useEndgameSolver: options.useEndgameSolver ?? false,
@@ -181,18 +184,19 @@ export function scoreRolloutBidActions(
   });
   const sharedSamples = config.sharedBeliefSamples
     ? Array.from({ length: config.bidRolloutsPerCandidate }, (_, i) => ({
-        seedLabel: `bid-world:${state.round}:${playerIdx}:${i}`,
+        seedLabel: `bid-world:${state.round}:${playerIdx}:${config.rolloutStartIndex + i}`,
         state: sampleBeliefState(
           state,
           playerIdx,
-          rng.fork(`bid-world:${state.round}:${playerIdx}:${i}`),
+          rng.fork(`bid-world:${state.round}:${playerIdx}:${config.rolloutStartIndex + i}`),
         ),
       }))
     : [];
   const scored = candidates.map((bid) => {
     let total = 0;
     for (let i = 0; i < config.bidRolloutsPerCandidate; i++) {
-      const rolloutRng = rng.fork(`bid:${state.round}:${playerIdx}:${bid}:${i}`);
+      const rolloutIndex = config.rolloutStartIndex + i;
+      const rolloutRng = rng.fork(`bid:${state.round}:${playerIdx}:${bid}:${rolloutIndex}`);
       const sampled = sharedSamples[i]?.state ?? sampleBeliefState(state, playerIdx, rolloutRng);
       const afterBid = placeBid(sampled, playerIdx, bid);
       const finished = rolloutBiddingAndPlay(
@@ -235,18 +239,19 @@ export function scoreRolloutCardActions(
 
   const sharedSamples = config.sharedBeliefSamples
     ? Array.from({ length: config.rolloutsPerMove }, (_, i) => ({
-        seedLabel: `play-world:${state.round}:${state.trickIdx}:${playerIdx}:${i}`,
+        seedLabel: `play-world:${state.round}:${state.trickIdx}:${playerIdx}:${config.rolloutStartIndex + i}`,
         state: sampleBeliefState(
           state,
           playerIdx,
-          rng.fork(`play-world:${state.round}:${state.trickIdx}:${playerIdx}:${i}`),
+          rng.fork(`play-world:${state.round}:${state.trickIdx}:${playerIdx}:${config.rolloutStartIndex + i}`),
         ),
       }))
     : [];
   const scored = candidates.map((card) => {
     let total = 0;
     for (let i = 0; i < config.rolloutsPerMove; i++) {
-      const rolloutRng = rng.fork(`${state.round}:${state.trickIdx}:${playerIdx}:${card.key}:${i}`);
+      const rolloutIndex = config.rolloutStartIndex + i;
+      const rolloutRng = rng.fork(`${state.round}:${state.trickIdx}:${playerIdx}:${card.key}:${rolloutIndex}`);
       const sampled = sharedSamples[i]?.state ?? sampleBeliefState(state, playerIdx, rolloutRng);
       const after = playCard(sampled, playerIdx, card);
       const finished = rolloutForward(
