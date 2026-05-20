@@ -1,0 +1,29 @@
+.git
+.next
+.vercel
+.codex
+.playwright-mcp
+.pytest_cache
+.venv-anyscale
+node_modules
+coverage
+out
+*.tsbuildinfo
+.DS_Store
+
+.env
+.env.*
+.bot-worker-secret.local
+.hetzner-token.local
+
+ai-data
+ai-runs
+ai-checkpoints
+anyscale
+training
+reports
+wandb
+Project Assets
+Generation Scripts
+archive/mockup
+__pycache__

@@ -160,6 +160,18 @@ export default defineSchema({
     .index("by_gameId_and_seatIdx", ["gameId", "seatIdx"])
     .index("by_gameId", ["gameId"]),
 
+  botTurnLocks: defineTable({
+    gameId: v.id("games"),
+    sequence: v.number(),
+    seatIdx: v.number(),
+    phase: v.union(v.literal("bidding"), v.literal("playing")),
+    lockedAt: v.number(),
+    expiresAt: v.number(),
+    attempt: v.number(),
+  })
+    .index("by_gameId", ["gameId"])
+    .index("by_gameId_and_sequence", ["gameId", "sequence"]),
+
   gamePresence: defineTable({
     gameId: v.id("games"),
     userId: v.id("users"),

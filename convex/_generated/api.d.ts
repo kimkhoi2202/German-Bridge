@@ -9,6 +9,7 @@
  */
 
 import type * as auth from "../auth.js";
+import type * as crons from "../crons.js";
 import type * as games from "../games.js";
 import type * as http from "../http.js";
 import type * as lib_db from "../lib/db.js";
@@ -29,6 +30,7 @@ import type {
 
 declare const fullApi: ApiFromModules<{
   auth: typeof auth;
+  crons: typeof crons;
   games: typeof games;
   http: typeof http;
   "lib/db": typeof lib_db;

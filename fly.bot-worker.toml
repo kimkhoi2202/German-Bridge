@@ -1,0 +1,26 @@
+app = "german-bridge-bot-worker"
+primary_region = "sjc"
+
+[build]
+  dockerfile = "Dockerfile.bot-worker"
+
+[env]
+  PORT = "8080"
+  CHAMPION_FULL_STRENGTH_THINK_MS = "30000"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "off"
+  auto_start_machines = false
+  min_machines_running = 1
+
+  [http_service.concurrency]
+    type = "requests"
+    soft_limit = 2
+    hard_limit = 4
+
+[[vm]]
+  memory = "1gb"
+  cpu_kind = "shared"
+  cpus = 2

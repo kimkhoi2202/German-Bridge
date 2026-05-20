@@ -70,6 +70,14 @@ const DEFAULT_GEMINI_BRIDGE_MAX_OUTPUT_TOKENS = 512;
 const DEFAULT_GEMINI_BRIDGE_MAX_ATTEMPTS = 3;
 const DEFAULT_GEMINI_BRIDGE_RETRY_DELAY_MS = 1800;
 const GEMINI_API_BASE_URL = "https://generativelanguage.googleapis.com/v1beta";
+const NON_LLM_BOT_TURN_DELAY_MS = 650;
+const STALE_AUTO_TURN_MS = 135_000;
+const AUTO_TURN_WATCHDOG_SCAN_LIMIT = 100;
+const DEFAULT_CHAMPION_WORKER_THINK_MS = 30_000;
+const DEFAULT_CHAMPION_WORKER_MAX_ATTEMPTS = 3;
+const DEFAULT_CHAMPION_WORKER_RETRY_DELAY_MS = 2_500;
+const DEFAULT_CHAMPION_WORKER_TIMEOUT_BUFFER_MS = 5_000;
+const BOT_TURN_LOCK_BUFFER_MS = 10_000;
 
 const gptDecisionValidator = v.union(
   v.object({
@@ -86,6 +94,37 @@ const gptDecisionValidator = v.union(
   }),
 );
 
+const championWorkerDecisionValidator = v.union(
+  v.object({
+    kind: v.literal("bid"),
+    bid: v.number(),
+    trace: v.any(),
+    telemetry: v.optional(v.any()),
+  }),
+  v.object({
+    kind: v.literal("card"),
+    cardKey: v.string(),
+    trace: v.any(),
+    telemetry: v.optional(v.any()),
+  }),
+);
+
+type PendingBotTurnResult = { state: GameState } | null;
+type ApplyBotTurnResult = { sequence: number } | null;
+type ChampionWorkerDecision =
+  | {
+      kind: "bid";
+      bid: number;
+      trace: BotTurnTrace["decision"];
+      telemetry?: unknown;
+    }
+  | {
+      kind: "card";
+      cardKey: string;
+      trace: BotTurnTrace["decision"];
+      telemetry?: unknown;
+    };
+
 function winnerSeat(scores: number[]) {
   return scores.reduce((best, score, index, arr) => (score > arr[best] ? index : best), 0);
 }
@@ -95,6 +134,76 @@ function envInteger(name: string, fallback: number) {
   if (!value) return fallback;
   const parsed = Number.parseInt(value, 10);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+function envString(name: string) {
+  const value = process.env[name]?.trim();
+  return value ? value : null;
+}
+
+function championWorkerThinkMs() {
+  return envInteger("CHAMPION_FULL_STRENGTH_THINK_MS", DEFAULT_CHAMPION_WORKER_THINK_MS);
+}
+
+function championWorkerRetryDelayMs() {
+  return envInteger("CHAMPION_FULL_STRENGTH_RETRY_DELAY_MS", DEFAULT_CHAMPION_WORKER_RETRY_DELAY_MS);
+}
+
+function championWorkerMaxAttempts() {
+  return envInteger("CHAMPION_FULL_STRENGTH_MAX_ATTEMPTS", DEFAULT_CHAMPION_WORKER_MAX_ATTEMPTS);
+}
+
+function botTurnLockTtlMs() {
+  return championWorkerThinkMs() + DEFAULT_CHAMPION_WORKER_TIMEOUT_BUFFER_MS + BOT_TURN_LOCK_BUFFER_MS;
+}
+
+function championWorkerEndpoint() {
+  const baseUrl = envString("CHAMPION_BOT_WORKER_URL");
+  if (!baseUrl) return null;
+  return baseUrl.endsWith("/decide") ? baseUrl : `${baseUrl.replace(/\/+$/, "")}/decide`;
+}
+
+function canUseLocalChampionFallback() {
+  return (
+    process.env.NODE_ENV === "test" ||
+    process.env.CHAMPION_WORKER_LOCAL_FALLBACK === "1"
+  );
+}
+
+function autoTurnSeatIdx(state: GameState) {
+  if (state.phase === "bidding") return state.bidTurn;
+  if (state.phase === "playing") return state.turnIdx;
+  return null;
+}
+
+function isChampionBotTurn(state: GameState) {
+  if (!isBotTurn(state)) return false;
+  const seatIdx = autoTurnSeatIdx(state);
+  return seatIdx != null && state.players[seatIdx]?.personality === "champion";
+}
+
+function canAutoAdvanceState(state: GameState) {
+  return (
+    state.phase === "dealing" ||
+    state.phase === "trump" ||
+    state.phase === "trick-end" ||
+    isBotTurn(state)
+  );
+}
+
+async function deleteBotTurnLocks(
+  ctx: MutationCtx,
+  gameId: Id<"games">,
+  sequence: number,
+) {
+  const locks = await ctx.db
+    .query("botTurnLocks")
+    .withIndex("by_gameId_and_sequence", (q) => q.eq("gameId", gameId).eq("sequence", sequence))
+    .take(16);
+  for (const lock of locks) {
+    await ctx.db.delete(lock._id);
+  }
+  return locks.length;
 }
 
 function shortFailureReason(reason: unknown) {
@@ -317,7 +426,11 @@ async function scheduleNext(ctx: MutationCtx, gameId: Id<"games">, state: GameSt
       });
       return;
     }
-    await ctx.scheduler.runAfter(650, internal.games.botTurn, { gameId, expectedSequence: sequence });
+    await ctx.scheduler.runAfter(NON_LLM_BOT_TURN_DELAY_MS, internal.games.botTurn, {
+      gameId,
+      expectedSequence: sequence,
+      attempt: 1,
+    });
   }
 }
 
@@ -468,16 +581,62 @@ export const nudgeAutoTurn = mutation({
     if (game.status !== "active") return { scheduled: false, sequence: game.sequence };
 
     const state = await getStateOrThrow(ctx, game._id);
-    const canAutoAdvance =
-      state.phase === "dealing" ||
-      state.phase === "trump" ||
-      state.phase === "trick-end" ||
-      isBotTurn(state);
+    if (!canAutoAdvanceState(state)) return { scheduled: false, sequence: game.sequence };
 
-    if (!canAutoAdvance) return { scheduled: false, sequence: game.sequence };
+    if (isBotTurn(state)) {
+      const lock = await ctx.db
+        .query("botTurnLocks")
+        .withIndex("by_gameId_and_sequence", (q) => q.eq("gameId", game._id).eq("sequence", game.sequence))
+        .first();
+      if (lock && lock.expiresAt > Date.now()) {
+        return { scheduled: false, sequence: game.sequence, reason: "bot_turn_in_flight" };
+      }
+    }
 
     await scheduleNext(ctx, game._id, state, game.sequence);
     return { scheduled: true, sequence: game.sequence };
+  },
+});
+
+export const recoverStaleAutoTurns = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    const now = Date.now();
+    const games = await ctx.db
+      .query("games")
+      .withIndex("by_status", (q) => q.eq("status", "active"))
+      .order("desc")
+      .take(AUTO_TURN_WATCHDOG_SCAN_LIMIT);
+    const recovered: Array<{
+      gameId: Id<"games">;
+      sequence: number;
+      phase: GameState["phase"];
+    }> = [];
+
+    for (const game of games) {
+      if (now - game.updatedAt < STALE_AUTO_TURN_MS) continue;
+      const stateDoc = await ctx.db
+        .query("gameStates")
+        .withIndex("by_gameId", (q) => q.eq("gameId", game._id))
+        .unique();
+      const state = stateDoc?.state as GameState | undefined;
+      if (!state) continue;
+      if (!canAutoAdvanceState(state)) continue;
+
+      if (isBotTurn(state)) {
+        const lock = await ctx.db
+          .query("botTurnLocks")
+          .withIndex("by_gameId_and_sequence", (q) => q.eq("gameId", game._id).eq("sequence", game.sequence))
+          .first();
+        if (lock && lock.expiresAt > now) continue;
+        if (lock) await deleteBotTurnLocks(ctx, game._id, game.sequence);
+      }
+
+      await scheduleNext(ctx, game._id, state, game.sequence);
+      recovered.push({ gameId: game._id, sequence: game.sequence, phase: state.phase });
+    }
+
+    return { checked: games.length, recovered };
   },
 });
 
@@ -507,24 +666,338 @@ export const advancePhase = internalMutation({
   },
 });
 
-export const botTurn = internalMutation({
-  args: { gameId: v.id("games"), expectedSequence: v.number() },
-  handler: async (ctx, args) => {
+async function requestChampionWorkerTurn(args: {
+  gameId: Id<"games">;
+  expectedSequence: number;
+  state: GameState;
+}): Promise<ChampionWorkerDecision> {
+  const endpoint = championWorkerEndpoint();
+  if (!endpoint) throw new Error("champion_worker_url_missing");
+
+  const secret = envString("CHAMPION_BOT_WORKER_SECRET");
+  const thinkMs = championWorkerThinkMs();
+  const controller = new AbortController();
+  const timeout = setTimeout(
+    () => controller.abort(),
+    thinkMs + DEFAULT_CHAMPION_WORKER_TIMEOUT_BUFFER_MS,
+  );
+
+  try {
+    const headers: Record<string, string> = { "content-type": "application/json" };
+    if (secret) headers["x-bot-worker-secret"] = secret;
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        gameId: args.gameId,
+        sequence: args.expectedSequence,
+        state: args.state,
+        thinkMs,
+      }),
+      signal: controller.signal,
+    });
+    const payload = (await response.json()) as {
+      decision?: ChampionWorkerDecision;
+      error?: unknown;
+    };
+    if (!response.ok || !payload.decision) {
+      throw new Error(
+        `champion_worker_${response.status}:${shortFailureReason(
+          payload.error ?? response.statusText,
+        )}`,
+      );
+    }
+    return payload.decision;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+export const claimBotTurn = internalMutation({
+  args: {
+    gameId: v.id("games"),
+    expectedSequence: v.number(),
+    attempt: v.optional(v.number()),
+  },
+  handler: async (ctx, args): Promise<PendingBotTurnResult> => {
     const game = await getGameOrThrow(ctx, args.gameId);
     if (game.status !== "active" || game.sequence !== args.expectedSequence) return null;
-    let state = await getStateOrThrow(ctx, game._id);
-    if (!isBotTurn(state)) return null;
-    const result = applyBotTurn(state);
-    state = result.state;
+    const state = await getStateOrThrow(ctx, game._id);
+    if (!isBotTurn(state) || isGptBotTurn(state) || isGeminiBotTurn(state)) return null;
+
+    const seatIdx = autoTurnSeatIdx(state);
+    if (seatIdx == null) return null;
+
+    const now = Date.now();
+    const existingLock = await ctx.db
+      .query("botTurnLocks")
+      .withIndex("by_gameId_and_sequence", (q) => q.eq("gameId", game._id).eq("sequence", game.sequence))
+      .first();
+    if (existingLock && existingLock.expiresAt > now) return null;
+
+    const staleLocks = await ctx.db
+      .query("botTurnLocks")
+      .withIndex("by_gameId", (q) => q.eq("gameId", game._id))
+      .take(16);
+    for (const lock of staleLocks) {
+      if (lock._id !== existingLock?._id && lock.expiresAt <= now) {
+        await ctx.db.delete(lock._id);
+      }
+    }
+
+    const lockFields = {
+      gameId: game._id,
+      sequence: game.sequence,
+      seatIdx,
+      phase: state.phase as "bidding" | "playing",
+      lockedAt: now,
+      expiresAt: now + botTurnLockTtlMs(),
+      attempt: args.attempt ?? 1,
+    };
+    if (existingLock) {
+      await ctx.db.patch(existingLock._id, lockFields);
+    } else {
+      await ctx.db.insert("botTurnLocks", lockFields);
+    }
+    return { state };
+  },
+});
+
+export const releaseBotTurnLock = internalMutation({
+  args: { gameId: v.id("games"), expectedSequence: v.number() },
+  handler: async (ctx, args) => {
+    return { released: await deleteBotTurnLocks(ctx, args.gameId, args.expectedSequence) };
+  },
+});
+
+export const applyBotTurnResult = internalMutation({
+  args: {
+    gameId: v.id("games"),
+    expectedSequence: v.number(),
+    state: v.any(),
+    event: v.any(),
+    aiTrace: v.any(),
+    allowChampion: v.optional(v.boolean()),
+  },
+  handler: async (ctx, args): Promise<ApplyBotTurnResult> => {
+    const game = await getGameOrThrow(ctx, args.gameId);
+    if (game.status !== "active" || game.sequence !== args.expectedSequence) return null;
+    const currentState = await getStateOrThrow(ctx, game._id);
+    if (!isBotTurn(currentState) || (isChampionBotTurn(currentState) && args.allowChampion !== true)) {
+      return null;
+    }
+
+    const state = args.state as GameState;
     await writeGameState(ctx, game._id, state);
-    const sequence = await appendEvent(ctx, game, result.event);
+    const sequence = await appendEvent(
+      ctx,
+      game,
+      args.event as { type: string; seatIdx?: number; payload: unknown },
+    );
     await appendAiDecisionTrace(ctx, {
       gameId: game._id,
       sequence,
-      ...result.aiTrace,
+      ...(args.aiTrace as BotTurnTrace),
     });
+    await deleteBotTurnLocks(ctx, game._id, args.expectedSequence);
     await scheduleNext(ctx, game._id, state, sequence);
     return { sequence };
+  },
+});
+
+export const applyChampionWorkerTurn = internalMutation({
+  args: {
+    gameId: v.id("games"),
+    expectedSequence: v.number(),
+    decision: championWorkerDecisionValidator,
+  },
+  handler: async (ctx, args): Promise<ApplyBotTurnResult> => {
+    const game = await getGameOrThrow(ctx, args.gameId);
+    if (game.status !== "active" || game.sequence !== args.expectedSequence) return null;
+    let state = await getStateOrThrow(ctx, game._id);
+    if (!isChampionBotTurn(state)) return null;
+
+    const seatIdx = autoTurnSeatIdx(state);
+    if (seatIdx == null) return null;
+    const decision = args.decision as ChampionWorkerDecision;
+    const observation = createObservation(state, seatIdx);
+    let event: { type: string; seatIdx: number; payload: unknown };
+    let aiTrace: BotTurnTrace;
+
+    if (state.phase === "bidding" && decision.kind === "bid") {
+      const bid = Math.trunc(decision.bid);
+      if (!legalBidValues(state, seatIdx).includes(bid)) {
+        throw new Error(`champion_worker_illegal_bid:${bid}`);
+      }
+      state = applyPlaceBid(state, seatIdx, bid);
+      event = {
+        type: "bid",
+        seatIdx,
+        payload: {
+          bid,
+          bot: true,
+          fullStrengthChampion: true,
+          telemetry: decision.telemetry ?? null,
+        },
+      };
+      aiTrace = {
+        seatIdx,
+        phase: "bidding",
+        round: observation.round,
+        trickIdx: observation.trickIdx,
+        decision: decision.trace,
+        observation,
+      };
+    } else if (state.phase === "playing" && decision.kind === "card") {
+      if (!legalCardKeys(state, seatIdx).includes(decision.cardKey)) {
+        throw new Error(`champion_worker_illegal_card:${decision.cardKey}`);
+      }
+      const card = findCardInSeatHand(state, seatIdx, decision.cardKey);
+      if (!card) throw new Error(`champion_worker_card_not_in_hand:${decision.cardKey}`);
+      state = applyPlayCard(state, seatIdx, card);
+      event = {
+        type: "play",
+        seatIdx,
+        payload: {
+          card,
+          bot: true,
+          fullStrengthChampion: true,
+          telemetry: decision.telemetry ?? null,
+        },
+      };
+      aiTrace = {
+        seatIdx,
+        phase: "playing",
+        round: observation.round,
+        trickIdx: observation.trickIdx,
+        decision: decision.trace,
+        observation,
+      };
+    } else {
+      throw new Error("champion_worker_decision_phase_mismatch");
+    }
+
+    await writeGameState(ctx, game._id, state);
+    const sequence = await appendEvent(ctx, game, event);
+    await appendAiDecisionTrace(ctx, {
+      gameId: game._id,
+      sequence,
+      ...aiTrace,
+    });
+    await deleteBotTurnLocks(ctx, game._id, args.expectedSequence);
+    await scheduleNext(ctx, game._id, state, sequence);
+    return { sequence };
+  },
+});
+
+export const recordChampionWorkerFailure = internalMutation({
+  args: {
+    gameId: v.id("games"),
+    expectedSequence: v.number(),
+    attempt: v.number(),
+    maxAttempts: v.number(),
+    retryDelayMs: v.number(),
+    failureReason: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const game = await getGameOrThrow(ctx, args.gameId);
+    if (game.status !== "active" || game.sequence !== args.expectedSequence) return null;
+    const state = await getStateOrThrow(ctx, game._id);
+    if (!isChampionBotTurn(state)) return null;
+
+    await deleteBotTurnLocks(ctx, game._id, args.expectedSequence);
+
+    const seatIdx = autoTurnSeatIdx(state);
+    const shouldRetry = args.attempt < args.maxAttempts;
+    const sequence = await appendEvent(ctx, game, {
+      type: shouldRetry ? "champion_worker_retry" : "champion_worker_blocked",
+      seatIdx: seatIdx ?? undefined,
+      payload: {
+        fullStrengthChampion: true,
+        attempt: args.attempt,
+        maxAttempts: args.maxAttempts,
+        reason: args.failureReason,
+      },
+    });
+
+    if (shouldRetry) {
+      await ctx.scheduler.runAfter(args.retryDelayMs, internal.games.botTurn, {
+        gameId: game._id,
+        expectedSequence: sequence,
+        attempt: args.attempt + 1,
+      });
+    }
+
+    return { sequence, retry: shouldRetry };
+  },
+});
+
+export const botTurn = internalAction({
+  args: {
+    gameId: v.id("games"),
+    expectedSequence: v.number(),
+    attempt: v.optional(v.number()),
+  },
+  handler: async (ctx, args): Promise<ApplyBotTurnResult> => {
+    const pending: PendingBotTurnResult = await ctx.runMutation(internal.games.claimBotTurn, {
+      gameId: args.gameId,
+      expectedSequence: args.expectedSequence,
+      attempt: args.attempt ?? 1,
+    });
+    if (!pending) return null;
+
+    if (isChampionBotTurn(pending.state)) {
+      try {
+        const decision = await requestChampionWorkerTurn({
+          gameId: args.gameId,
+          expectedSequence: args.expectedSequence,
+          state: pending.state,
+        });
+        const result: ApplyBotTurnResult = await ctx.runMutation(internal.games.applyChampionWorkerTurn, {
+          gameId: args.gameId,
+          expectedSequence: args.expectedSequence,
+          decision,
+        });
+        return result;
+      } catch (error) {
+        if (
+          canUseLocalChampionFallback() &&
+          shortFailureReason(error) === "champion_worker_url_missing"
+        ) {
+          const fallback = applyBotTurn(pending.state);
+          const applied: ApplyBotTurnResult = await ctx.runMutation(internal.games.applyBotTurnResult, {
+            gameId: args.gameId,
+            expectedSequence: args.expectedSequence,
+            state: fallback.state,
+            event: fallback.event,
+            aiTrace: fallback.aiTrace,
+            allowChampion: true,
+          });
+          return applied;
+        }
+
+        const attempt = args.attempt ?? 1;
+        await ctx.runMutation(internal.games.recordChampionWorkerFailure, {
+          gameId: args.gameId,
+          expectedSequence: args.expectedSequence,
+          attempt,
+          maxAttempts: championWorkerMaxAttempts(),
+          retryDelayMs: championWorkerRetryDelayMs(),
+          failureReason: shortFailureReason(error),
+        });
+        return null;
+      }
+    }
+
+    const result = applyBotTurn(pending.state);
+    const applied: ApplyBotTurnResult = await ctx.runMutation(internal.games.applyBotTurnResult, {
+      gameId: args.gameId,
+      expectedSequence: args.expectedSequence,
+      state: result.state,
+      event: result.event,
+      aiTrace: result.aiTrace,
+    });
+    return applied;
   },
 });
 
