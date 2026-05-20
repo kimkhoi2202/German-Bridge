@@ -17,7 +17,11 @@
     "ai:arena": "tsx scripts/ai-arena.ts",
     "ai:llm:arena": "tsx scripts/llm-strategy-arena.ts",
     "ai:llm:reasoning": "tsx scripts/llm-reasoning-tournament.ts",
-    "ai:rating:internal": "tsx scripts/ai-rating-report.ts"
+    "ai:rating:internal": "tsx scripts/ai-rating-report.ts",
+    "champion:worker:local": "node scripts/start-local-champion-worker.mjs",
+    "champion:worker:use": "node scripts/use-champion-worker.mjs",
+    "champion:worker:status": "node scripts/use-champion-worker.mjs status",
+    "champion:worker:fly": "node scripts/use-champion-worker.mjs fly"
   },
   "dependencies": {
     "@auth/core": "^0.37.4",
