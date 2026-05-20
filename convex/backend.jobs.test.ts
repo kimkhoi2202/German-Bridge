@@ -241,6 +241,38 @@ describe("Convex backend game jobs", () => {
     }
   });
 
+  it("abandons active ranked rooms without changing Elo", async () => {
+    const t = convexTest({ schema, modules }) as TestHarness;
+    const host = await authedClient(t, "qa_abandon_host");
+    const guest = await authedClient(t, "qa_abandon_guest");
+
+    const room = await host.mutation(api.rooms.create, {
+      playerCount: 4,
+      decks: 1,
+      tricksPerHand: 2,
+      botMood: "mixed",
+    });
+    await guest.mutation(api.rooms.joinByCode, { inviteCode: room.inviteCode });
+    await host.mutation(api.rooms.start, { gameId: room.gameId, botMood: "mixed" });
+
+    const started = await host.query(api.games.watch, { gameId: room.gameId });
+    expect(started.game.status).toBe("active");
+    expect(started.game.isRanked).toBe(true);
+
+    await host.mutation(api.rooms.end, { gameId: room.gameId });
+
+    const ended = await host.query(api.games.watch, { gameId: room.gameId });
+    expect(ended.game.status).toBe("abandoned");
+    const ratingRows = await t.run(async (ctx) => ctx.db.query("playerRatings").collect());
+    const historyRows = await t.run(async (ctx) => ctx.db.query("ratingHistory").collect());
+    expect(ratingRows).toHaveLength(0);
+    expect(historyRows).toHaveLength(0);
+    await expect(host.query(api.ratings.getMine, {})).resolves.toMatchObject({
+      rating: 1000,
+      rankedGamesPlayed: 0,
+    });
+  });
+
   it("accepts champion bots when creating and starting a private room", async () => {
     const t = convexTest({ schema, modules }) as TestHarness;
     const player = await authedClient(t, "qa_champion_room");

@@ -11,7 +11,6 @@ import type { GameState } from "../../src/lib/game";
 import { finalScores } from "./gameEngine";
 
 export const RATING_POOL = "default";
-const ABANDONMENT_PENALTY = 25;
 
 type RatingSnapshot = Glicko2Player & {
   docId: Id<"playerRatings"> | null;
@@ -22,7 +21,7 @@ export async function applyRatingUpdates(
   ctx: MutationCtx,
   game: Doc<"games">,
   state: GameState,
-  reason: "completed" | "abandoned",
+  reason: "completed",
 ): Promise<void> {
   if (game.isRanked !== true) return;
 
@@ -69,13 +68,9 @@ export async function applyRatingUpdates(
     }
   }
 
-  const abandonerUserId =
-    reason === "abandoned" && game.abandonedByUserId ? game.abandonedByUserId : null;
-
   const entries = humans.map((human) => ({
     id: human.userId as string,
     finalScore: scores[human.seatIdx] ?? 0,
-    abandoned: abandonerUserId !== null && human.userId === abandonerUserId,
   }));
 
   const pairwise = pairwiseByRank(entries);
@@ -97,9 +92,6 @@ export async function applyRatingUpdates(
     });
 
     const updated = glicko2Update(snapshot, opponents);
-    const wasAbandoner = abandonerUserId !== null && row.id === abandonerUserId;
-    const penaltyApplied = wasAbandoner ? ABANDONMENT_PENALTY : 0;
-    const finalRating = updated.rating - penaltyApplied;
 
     const opponentHistory = row.opponents.map((o) => {
       const opp = snapshots.get(o.opponentId);
@@ -113,7 +105,7 @@ export async function applyRatingUpdates(
 
     if (snapshot.docId) {
       await ctx.db.patch(snapshot.docId, {
-        rating: finalRating,
+        rating: updated.rating,
         ratingDeviation: updated.ratingDeviation,
         volatility: updated.volatility,
         rankedGamesPlayed: snapshot.rankedGamesPlayed + 1,
@@ -123,7 +115,7 @@ export async function applyRatingUpdates(
       await ctx.db.insert("playerRatings", {
         userId: row.id as Id<"users">,
         pool: RATING_POOL,
-        rating: finalRating,
+        rating: updated.rating,
         ratingDeviation: updated.ratingDeviation,
         volatility: updated.volatility,
         rankedGamesPlayed: 1,
@@ -137,13 +129,13 @@ export async function applyRatingUpdates(
       gameId: game._id,
       pool: RATING_POOL,
       ratingBefore: snapshot.rating,
-      ratingAfter: finalRating,
+      ratingAfter: updated.rating,
       ratingDeviationBefore: snapshot.ratingDeviation,
       ratingDeviationAfter: updated.ratingDeviation,
       volatilityBefore: snapshot.volatility,
       volatilityAfter: updated.volatility,
       opponents: opponentHistory,
-      abandonmentPenalty: penaltyApplied,
+      abandonmentPenalty: 0,
       reason,
       createdAt: now,
     });

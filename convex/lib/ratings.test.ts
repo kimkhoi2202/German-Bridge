@@ -36,7 +36,6 @@ async function setupRankedGame(
     humanCount: number;
     playerCount: number;
     scoresAtFinish: number[];
-    abandonedSeatIdx?: number;
   },
 ) {
   const now = Date.now();
@@ -63,8 +62,6 @@ async function setupRankedGame(
       updatedAt: now,
       startedAt: now,
       finishedAt: now,
-      abandonedByUserId:
-        args.abandonedSeatIdx !== undefined ? userIds[args.abandonedSeatIdx] : undefined,
     });
     for (let seatIdx = 0; seatIdx < args.humanCount; seatIdx += 1) {
       await ctx.db.insert("gameParticipants", {
@@ -219,55 +216,4 @@ describe("applyRatingUpdates", () => {
     expect(winner.rankedGamesPlayed).toBe(1);
   });
 
-  it("applies an abandonment penalty when the abandoner finished last", async () => {
-    const t = convexTest({ schema, modules });
-    const { gameId, userIds } = await setupRankedGame(t, {
-      humanCount: 2,
-      playerCount: 4,
-      scoresAtFinish: [20, 5, 0, 0],
-      abandonedSeatIdx: 1,
-    });
-
-    await t.run(async (ctx) => {
-      const game = (await ctx.db.get(gameId))!;
-      const stateDoc = await ctx.db
-        .query("gameStates")
-        .withIndex("by_gameId", (q) => q.eq("gameId", gameId))
-        .unique();
-      await applyRatingUpdates(ctx, game, stateDoc!.state as GameState, "abandoned");
-    });
-
-    const ratings = await t.run(async (ctx) => ctx.db.query("playerRatings").collect());
-    const history = await t.run(async (ctx) => ctx.db.query("ratingHistory").collect());
-    const abandoner = ratingFor(ratings, userIds[1]!)!;
-    const abandonerHist = history.find((h) => h.userId === userIds[1]!)!;
-    expect(abandonerHist.reason).toBe("abandoned");
-    expect(abandonerHist.abandonmentPenalty).toBe(25);
-    expect(abandoner.rating).toBeLessThan(1000 - 25);
-  });
-
-  it("treats abandoner as last regardless of partial score", async () => {
-    const t = convexTest({ schema, modules });
-    const { gameId, userIds } = await setupRankedGame(t, {
-      humanCount: 2,
-      playerCount: 4,
-      scoresAtFinish: [5, 50, 0, 0],
-      abandonedSeatIdx: 1,
-    });
-
-    await t.run(async (ctx) => {
-      const game = (await ctx.db.get(gameId))!;
-      const stateDoc = await ctx.db
-        .query("gameStates")
-        .withIndex("by_gameId", (q) => q.eq("gameId", gameId))
-        .unique();
-      await applyRatingUpdates(ctx, game, stateDoc!.state as GameState, "abandoned");
-    });
-
-    const ratings = await t.run(async (ctx) => ctx.db.query("playerRatings").collect());
-    const nonAbandoner = ratingFor(ratings, userIds[0]!)!;
-    const abandoner = ratingFor(ratings, userIds[1]!)!;
-    expect(nonAbandoner.rating).toBeGreaterThan(1000);
-    expect(abandoner.rating).toBeLessThan(1000);
-  });
 });

@@ -14,9 +14,7 @@ import {
   writeGameState,
 } from "./lib/db";
 import { botMoodForSeat, botNameForSeat, createStartedState } from "./lib/gameEngine";
-import { applyRatingUpdates } from "./lib/ratings";
 import { ensureProfile, requireUserId } from "./lib/users";
-import type { GameState } from "../src/lib/game";
 
 const moodValidator = v.union(
   v.literal("cautious"),
@@ -399,7 +397,6 @@ export const end = mutation({
     const participant = await getParticipantForUser(ctx, game._id, userId);
     if (!participant) throw new Error("You are not in this game");
     if (game.status === "completed" || game.status === "abandoned") return { gameId: game._id };
-    const wasActive = game.status === "active";
     await appendEvent(ctx, game, {
       type: "game_abandoned",
       actorUserId: userId,
@@ -407,13 +404,6 @@ export const end = mutation({
       payload: {},
       patch: { status: "abandoned", finishedAt: Date.now(), abandonedByUserId: userId },
     });
-    if (wasActive) {
-      const stateDoc = await getStateDoc(ctx, game._id);
-      const refreshed = await ctx.db.get(game._id);
-      if (stateDoc && refreshed) {
-        await applyRatingUpdates(ctx, refreshed, stateDoc.state as GameState, "abandoned");
-      }
-    }
     return { gameId: game._id };
   },
 });

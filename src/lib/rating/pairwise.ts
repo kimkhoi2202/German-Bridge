@@ -2,14 +2,11 @@
 // of mini head-to-head results (1 / 0.5 / 0) per pair. Each player's resulting
 // opponent list feeds straight into glicko2Update.
 //
-// Higher finalScore = better placement. Ties produce 0.5 for both players in
-// the pair. Abandonment is treated as the worst possible finish: an abandoner
-// scores 0 against every non-abandoner regardless of partial scores.
+// Higher finalScore = better placement. Ties produce 0.5 for both players.
 
 export type PairwiseEntry<TId extends string> = {
   id: TId;
   finalScore: number;
-  abandoned: boolean;
 };
 
 export type PairwiseResult<TId extends string> = {
@@ -42,9 +39,6 @@ function scorePair<TId extends string>(
   a: PairwiseEntry<TId>,
   b: PairwiseEntry<TId>,
 ): { aScore: number; bScore: number } {
-  if (a.abandoned && b.abandoned) return { aScore: 0.5, bScore: 0.5 };
-  if (a.abandoned) return { aScore: 0, bScore: 1 };
-  if (b.abandoned) return { aScore: 1, bScore: 0 };
   if (a.finalScore > b.finalScore) return { aScore: 1, bScore: 0 };
   if (a.finalScore < b.finalScore) return { aScore: 0, bScore: 1 };
   return { aScore: 0.5, bScore: 0.5 };
