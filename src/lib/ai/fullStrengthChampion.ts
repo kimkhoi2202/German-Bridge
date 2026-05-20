@@ -26,11 +26,13 @@ const PLAY_ROLLOUT_STEPS = [4, 8, 16, MAX_PLAY_ROLLOUTS_PER_MOVE] as const;
 const BID_ROLLOUT_STEPS = [2, 4, 8, MAX_BID_ROLLOUTS_PER_CANDIDATE] as const;
 const BID_PROGRESSIVE_CANDIDATES = 4;
 const PLAY_PROGRESSIVE_CANDIDATES = 5;
-const BID_CONFIDENCE_MARGIN = 8;
-const PLAY_CONFIDENCE_MARGIN = 3.5;
-const PLAY_EQUIVALENT_TOP_EPSILON = 0.5;
-const PLAY_EQUIVALENT_FIELD_MARGIN = 3;
-const CONFIDENCE_DEPTH_FRACTION = 0.35;
+const BID_CONFIDENCE_MARGIN = 10;
+const PLAY_CONFIDENCE_MARGIN = 4.5;
+const PLAY_EQUIVALENT_TOP_EPSILON = 0.35;
+const PLAY_EQUIVALENT_FIELD_MARGIN = 4.5;
+const CONFIDENCE_DEPTH_FRACTION = 0.55;
+const MIN_CONFIDENT_BID_ROLLOUTS_PER_CANDIDATE = 4;
+const MIN_CONFIDENT_PLAY_ROLLOUTS_PER_MOVE = 8;
 const MIN_DEPTH_TRICKS = 1;
 const CHAMPION_LEAF_VALUE_WEIGHT = 0.35;
 const ENDGAME_SOLVER_MAX_CARDS_PER_PLAYER = 2;
@@ -134,7 +136,12 @@ export function chooseFullStrengthChampionBidWithTrace(
         );
         maxDepthTried = depth;
         bestBidRolloutsPerCandidate = bidRolloutsPerCandidate;
-        const confidence = bidConfidence(bestScores, maxDepthTried, targetDepth);
+        const confidence = bidConfidence(
+          bestScores,
+          maxDepthTried,
+          targetDepth,
+          bidRolloutsPerCandidate,
+        );
         confidenceMargin = Math.max(confidenceMargin, confidence.margin);
         if (confidence.canStop) {
           stopReason = "confidence";
@@ -273,7 +280,12 @@ export function chooseFullStrengthChampionCardWithTrace(
         });
         maxDepthTried = depth;
         bestRolloutsPerMove = rolloutsPerMove;
-        const confidence = playConfidence(bestScores, maxDepthTried, targetDepth);
+        const confidence = playConfidence(
+          bestScores,
+          maxDepthTried,
+          targetDepth,
+          rolloutsPerMove,
+        );
         confidenceMargin = Math.max(confidenceMargin, confidence.margin);
         if (confidence.canStop) {
           stopReason = confidence.reason;
@@ -417,12 +429,15 @@ function bidConfidence(
   scores: readonly ScoredAction<number>[],
   depth: number,
   targetDepth: number,
+  bidRolloutsPerCandidate: number,
 ) {
   const margin = scoreMargin(scores);
+  const enoughSamples = bidRolloutsPerCandidate >= MIN_CONFIDENT_BID_ROLLOUTS_PER_CANDIDATE;
   return {
     margin,
     canStop:
       scores.length >= 2 &&
+      enoughSamples &&
       depth >= confidenceMinDepth(targetDepth) &&
       margin >= BID_CONFIDENCE_MARGIN,
   };
@@ -432,16 +447,19 @@ function playConfidence(
   scores: readonly ScoredAction<Card>[],
   depth: number,
   targetDepth: number,
+  rolloutsPerMove: number,
 ) {
   const margin = scoreMargin(scores);
   const ranked = [...scores].sort((a, b) => b.score - a.score);
   const topGap = ranked.length >= 2 ? ranked[0].score - ranked[1].score : Number.POSITIVE_INFINITY;
   const fieldGap = ranked.length >= 3 ? ranked[1].score - ranked[2].score : Number.POSITIVE_INFINITY;
   const enoughDepth = depth >= confidenceMinDepth(targetDepth);
-  const clearBest = scores.length >= 2 && enoughDepth && margin >= PLAY_CONFIDENCE_MARGIN;
+  const enoughSamples = rolloutsPerMove >= MIN_CONFIDENT_PLAY_ROLLOUTS_PER_MOVE;
+  const clearBest = scores.length >= 2 && enoughDepth && enoughSamples && margin >= PLAY_CONFIDENCE_MARGIN;
   const equivalentTop =
     scores.length >= 3 &&
     enoughDepth &&
+    enoughSamples &&
     Math.abs(topGap) <= PLAY_EQUIVALENT_TOP_EPSILON &&
     fieldGap >= PLAY_EQUIVALENT_FIELD_MARGIN;
   return {
@@ -498,6 +516,9 @@ function fullStrengthTrace(args: {
       targetDepth: args.telemetry.targetDepth,
       completedFullDepth: args.telemetry.completedFullDepth,
       confidenceMargin: args.telemetry.confidenceMargin,
+      confidenceDepthFraction: CONFIDENCE_DEPTH_FRACTION,
+      minConfidentBidRolloutsPerCandidate: MIN_CONFIDENT_BID_ROLLOUTS_PER_CANDIDATE,
+      minConfidentPlayRolloutsPerMove: MIN_CONFIDENT_PLAY_ROLLOUTS_PER_MOVE,
       stopReason: args.telemetry.stopReason,
       elapsedMs: args.telemetry.elapsedMs,
       bidSelection: "expected_score",
