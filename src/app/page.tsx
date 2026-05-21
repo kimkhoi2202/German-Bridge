@@ -150,7 +150,7 @@ function LobbyContent() {
 
             <div className="gb-field">
               <div className="gb-field-label">Bot style for empty seats</div>
-              <div className="gb-segmented" role="radiogroup">
+              <div className="gb-segmented gb-bot-style-segmented" role="radiogroup">
                 {MOODS.map((mood) => (
                   <button
                     type="button"

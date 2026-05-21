@@ -4621,7 +4621,7 @@ input:focus-visible {
 
 .gb-bot-style-segmented {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 156px), 1fr));
   gap: 6px;
   border-color: oklch(0.84 0.014 158 / 0.052);
   border-radius: 15px;
@@ -4634,8 +4634,17 @@ input:focus-visible {
   min-width: 0;
   min-height: 46px;
   border-radius: 11px;
-  padding-inline: 8px;
+  padding: 6px 10px;
   font-size: 12px;
+  line-height: 1.15;
+  white-space: normal;
+}
+
+.gb-bot-style-segmented button span {
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
 }
 
 .gb-bot-style-segmented button.on {
