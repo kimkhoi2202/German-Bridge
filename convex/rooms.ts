@@ -21,6 +21,7 @@ const moodValidator = v.union(
   v.literal("mixed"),
   v.literal("aggressive"),
   v.literal("champion"),
+  v.literal("champion_full"),
   v.literal("gpt"),
   v.literal("gemini"),
 );

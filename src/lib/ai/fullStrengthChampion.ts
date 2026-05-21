@@ -5,6 +5,8 @@ import {
   type BotDecisionAction,
   type BotDecisionResult,
   type BotDecisionTrace,
+  isChampionPersonality,
+  type ChampionPersonality,
 } from "../bot";
 import { rankVal, type Card } from "../cards";
 import type { GameState } from "../game";
@@ -19,6 +21,8 @@ import type { SeededRng } from "./rng";
 export const fullStrengthChampionPolicyId =
   "full-strength-champion-tableaware-expectedscore-neuralleaf-endgame-rollout-scored";
 export const DEFAULT_FULL_STRENGTH_THINK_MS = 30_000;
+export const DEFAULT_FULL_STRENGTH_SEARCH_PROFILE = "balanced" as const;
+export type FullStrengthSearchProfile = "balanced" | "full-depth";
 
 const TRACE_TOP_ACTIONS = 5;
 const MAX_PLAY_ROLLOUTS_PER_MOVE = 24;
@@ -41,6 +45,7 @@ const ENDGAME_SOLVER_MAX_NODES = 25_000;
 
 export interface FullStrengthTelemetry {
   elapsedMs: number;
+  searchProfile: FullStrengthSearchProfile;
   maxDepthTried: number;
   targetDepth: number;
   completedFullDepth: boolean;
@@ -101,6 +106,7 @@ export interface FullStrengthParallelScorer {
 
 interface FullStrengthOptions {
   thinkMs?: number;
+  searchProfile?: FullStrengthSearchProfile;
   now?: () => number;
 }
 
@@ -129,6 +135,10 @@ interface FullStrengthParallelSummary {
   fallbacks: number;
 }
 
+export function normalizeFullStrengthSearchProfile(value: unknown): FullStrengthSearchProfile {
+  return value === "full-depth" ? "full-depth" : DEFAULT_FULL_STRENGTH_SEARCH_PROFILE;
+}
+
 export function chooseFullStrengthChampionBidWithTrace(
   state: GameState,
   playerIdx: number,
@@ -137,6 +147,9 @@ export function chooseFullStrengthChampionBidWithTrace(
   const now = options.now ?? Date.now;
   const startedAt = now();
   const deadlineAt = startedAt + Math.max(1, options.thinkMs ?? DEFAULT_FULL_STRENGTH_THINK_MS);
+  const searchProfile = normalizeFullStrengthSearchProfile(options.searchProfile);
+  const canStopEarly = searchProfile !== "full-depth";
+  const personality = championPersonalityFor(state, playerIdx);
   const observation = createObservation(state, playerIdx);
   const targetDepth = Math.max(1, state.tricksTotal);
   const rng = createSeededRng(fullStrengthDecisionSeed(state, playerIdx, "bid"));
@@ -155,11 +168,12 @@ export function chooseFullStrengthChampionBidWithTrace(
     const singleTelemetry = telemetry(startedAt, now(), 0, targetDepth, true, {
       rolloutsPerMove: 0,
       bidRolloutsPerCandidate: 0,
-    }, { confidenceMargin: 0, stopReason: "single" });
+    }, { confidenceMargin: 0, searchProfile, stopReason: "single" });
     return {
       action,
       trace: fullStrengthTrace({
         decisionKind: "bid",
+        personality,
         chosenAction,
         legalActionCount: 1,
         legalActions: [{ ...chosenAction, score: 0, isChosen: true }],
@@ -208,7 +222,7 @@ export function chooseFullStrengthChampionBidWithTrace(
           bidRolloutsPerCandidate,
         );
         confidenceMargin = Math.max(confidenceMargin, confidence.margin);
-        if (confidence.canStop) {
+        if (canStopEarly && confidence.canStop) {
           stopReason = "confidence";
           break bidSearch;
         }
@@ -235,7 +249,7 @@ export function chooseFullStrengthChampionBidWithTrace(
       rolloutsPerMove: MAX_PLAY_ROLLOUTS_PER_MOVE,
       bidRolloutsPerCandidate: bestBidRolloutsPerCandidate,
     },
-    { confidenceMargin, stopReason },
+    { confidenceMargin, searchProfile, stopReason },
   );
   if (!best) {
     const fallback = chooseBidWithTrace(observation);
@@ -250,6 +264,7 @@ export function chooseFullStrengthChampionBidWithTrace(
     action: best.action,
     trace: fullStrengthTrace({
       decisionKind: "bid",
+      personality,
       chosenAction,
       legalActionCount: observation.legalBids.length,
       legalActions: bestScores.map((score) => bidTrace(score, chosenAction)),
@@ -267,6 +282,9 @@ export function chooseFullStrengthChampionCardWithTrace(
   const now = options.now ?? Date.now;
   const startedAt = now();
   const deadlineAt = startedAt + Math.max(1, options.thinkMs ?? DEFAULT_FULL_STRENGTH_THINK_MS);
+  const searchProfile = normalizeFullStrengthSearchProfile(options.searchProfile);
+  const canStopEarly = searchProfile !== "full-depth";
+  const personality = championPersonalityFor(state, playerIdx);
   const observation = createObservation(state, playerIdx);
   const targetDepth = Math.max(1, state.tricksTotal - state.trickIdx);
   const rng = createSeededRng(fullStrengthDecisionSeed(state, playerIdx, "play"));
@@ -285,11 +303,12 @@ export function chooseFullStrengthChampionCardWithTrace(
     const singleTelemetry = telemetry(startedAt, now(), 0, targetDepth, true, {
       rolloutsPerMove: 0,
       bidRolloutsPerCandidate: 0,
-    }, { confidenceMargin: 0, stopReason: "single" });
+    }, { confidenceMargin: 0, searchProfile, stopReason: "single" });
     return {
       action,
       trace: fullStrengthTrace({
         decisionKind: "card",
+        personality,
         chosenAction,
         legalActionCount: 1,
         legalActions: [{ ...chosenAction, score: 0, isChosen: true }],
@@ -338,7 +357,7 @@ export function chooseFullStrengthChampionCardWithTrace(
           rolloutsPerMove,
         );
         confidenceMargin = Math.max(confidenceMargin, confidence.margin);
-        if (confidence.canStop) {
+        if (canStopEarly && confidence.canStop) {
           stopReason = confidence.reason;
           break playSearch;
         }
@@ -365,7 +384,7 @@ export function chooseFullStrengthChampionCardWithTrace(
       rolloutsPerMove: bestRolloutsPerMove,
       bidRolloutsPerCandidate: MAX_BID_ROLLOUTS_PER_CANDIDATE,
     },
-    { confidenceMargin, stopReason },
+    { confidenceMargin, searchProfile, stopReason },
   );
   if (!best) {
     const fallback = chooseCardWithTrace(observation);
@@ -380,6 +399,7 @@ export function chooseFullStrengthChampionCardWithTrace(
     action: best.action,
     trace: fullStrengthTrace({
       decisionKind: "card",
+      personality,
       chosenAction,
       legalActionCount: observation.legalCards.length,
       legalActions: bestScores.map((score) => cardTrace(score, chosenAction)),
@@ -397,6 +417,9 @@ export async function chooseFullStrengthChampionBidWithTraceAsync(
   const now = options.now ?? Date.now;
   const startedAt = now();
   const deadlineAt = startedAt + Math.max(1, options.thinkMs ?? DEFAULT_FULL_STRENGTH_THINK_MS);
+  const searchProfile = normalizeFullStrengthSearchProfile(options.searchProfile);
+  const canStopEarly = searchProfile !== "full-depth";
+  const personality = championPersonalityFor(state, playerIdx);
   const observation = createObservation(state, playerIdx);
   const targetDepth = Math.max(1, state.tricksTotal);
   const rng = createSeededRng(fullStrengthDecisionSeed(state, playerIdx, "bid"));
@@ -416,11 +439,12 @@ export async function chooseFullStrengthChampionBidWithTraceAsync(
     const singleTelemetry = telemetry(startedAt, now(), 0, targetDepth, true, {
       rolloutsPerMove: 0,
       bidRolloutsPerCandidate: 0,
-    }, { confidenceMargin: 0, stopReason: "single" });
+    }, { confidenceMargin: 0, searchProfile, stopReason: "single" });
     return {
       action,
       trace: fullStrengthTrace({
         decisionKind: "bid",
+        personality,
         chosenAction,
         legalActionCount: 1,
         legalActions: [{ ...chosenAction, score: 0, isChosen: true }],
@@ -472,7 +496,7 @@ export async function chooseFullStrengthChampionBidWithTraceAsync(
           bidRolloutsPerCandidate,
         );
         confidenceMargin = Math.max(confidenceMargin, confidence.margin);
-        if (confidence.canStop) {
+        if (canStopEarly && confidence.canStop) {
           stopReason = "confidence";
           break bidSearch;
         }
@@ -499,7 +523,7 @@ export async function chooseFullStrengthChampionBidWithTraceAsync(
       rolloutsPerMove: MAX_PLAY_ROLLOUTS_PER_MOVE,
       bidRolloutsPerCandidate: bestBidRolloutsPerCandidate,
     },
-    { confidenceMargin, stopReason },
+    { confidenceMargin, searchProfile, stopReason },
     parallelSummary(parallelStats),
   );
   if (!best) {
@@ -515,6 +539,7 @@ export async function chooseFullStrengthChampionBidWithTraceAsync(
     action: best.action,
     trace: fullStrengthTrace({
       decisionKind: "bid",
+      personality,
       chosenAction,
       legalActionCount: observation.legalBids.length,
       legalActions: bestScores.map((score) => bidTrace(score, chosenAction)),
@@ -532,6 +557,9 @@ export async function chooseFullStrengthChampionCardWithTraceAsync(
   const now = options.now ?? Date.now;
   const startedAt = now();
   const deadlineAt = startedAt + Math.max(1, options.thinkMs ?? DEFAULT_FULL_STRENGTH_THINK_MS);
+  const searchProfile = normalizeFullStrengthSearchProfile(options.searchProfile);
+  const canStopEarly = searchProfile !== "full-depth";
+  const personality = championPersonalityFor(state, playerIdx);
   const observation = createObservation(state, playerIdx);
   const targetDepth = Math.max(1, state.tricksTotal - state.trickIdx);
   const rng = createSeededRng(fullStrengthDecisionSeed(state, playerIdx, "play"));
@@ -551,11 +579,12 @@ export async function chooseFullStrengthChampionCardWithTraceAsync(
     const singleTelemetry = telemetry(startedAt, now(), 0, targetDepth, true, {
       rolloutsPerMove: 0,
       bidRolloutsPerCandidate: 0,
-    }, { confidenceMargin: 0, stopReason: "single" });
+    }, { confidenceMargin: 0, searchProfile, stopReason: "single" });
     return {
       action,
       trace: fullStrengthTrace({
         decisionKind: "card",
+        personality,
         chosenAction,
         legalActionCount: 1,
         legalActions: [{ ...chosenAction, score: 0, isChosen: true }],
@@ -607,7 +636,7 @@ export async function chooseFullStrengthChampionCardWithTraceAsync(
           rolloutsPerMove,
         );
         confidenceMargin = Math.max(confidenceMargin, confidence.margin);
-        if (confidence.canStop) {
+        if (canStopEarly && confidence.canStop) {
           stopReason = confidence.reason;
           break playSearch;
         }
@@ -634,7 +663,7 @@ export async function chooseFullStrengthChampionCardWithTraceAsync(
       rolloutsPerMove: bestRolloutsPerMove,
       bidRolloutsPerCandidate: MAX_BID_ROLLOUTS_PER_CANDIDATE,
     },
-    { confidenceMargin, stopReason },
+    { confidenceMargin, searchProfile, stopReason },
     parallelSummary(parallelStats),
   );
   if (!best) {
@@ -650,6 +679,7 @@ export async function chooseFullStrengthChampionCardWithTraceAsync(
     action: best.action,
     trace: fullStrengthTrace({
       decisionKind: "card",
+      personality,
       chosenAction,
       legalActionCount: observation.legalCards.length,
       legalActions: bestScores.map((score) => cardTrace(score, chosenAction)),
@@ -666,11 +696,16 @@ function telemetry(
   targetDepth: number,
   completedFullDepth: boolean,
   rollouts: { rolloutsPerMove: number; bidRolloutsPerCandidate: number },
-  result: { confidenceMargin: number; stopReason: FullStrengthTelemetry["stopReason"] },
+  result: {
+    confidenceMargin: number;
+    searchProfile: FullStrengthSearchProfile;
+    stopReason: FullStrengthTelemetry["stopReason"];
+  },
   parallel?: FullStrengthParallelSummary | null,
 ): FullStrengthTelemetry {
   return {
     elapsedMs: Math.max(0, finishedAt - startedAt),
+    searchProfile: result.searchProfile,
     maxDepthTried,
     targetDepth,
     completedFullDepth,
@@ -881,6 +916,11 @@ function fullStrengthDecisionSeed(state: GameState, playerIdx: number, kind: "bi
   ].join("|");
 }
 
+function championPersonalityFor(state: GameState, playerIdx: number): ChampionPersonality {
+  const personality = state.players[playerIdx]?.personality;
+  return isChampionPersonality(personality) ? personality : "champion";
+}
+
 function bidAction(bid: number): BotDecisionAction {
   return { kind: "bid", bid, label: `Bid ${bid}` };
 }
@@ -993,6 +1033,7 @@ function topCardCandidates(
 
 function fullStrengthTrace(args: {
   decisionKind: "bid" | "card";
+  personality: ChampionPersonality;
   chosenAction: BotDecisionAction;
   legalActionCount: number;
   legalActions: BotActionTrace[];
@@ -1001,7 +1042,7 @@ function fullStrengthTrace(args: {
   return {
     version: 1,
     decisionKind: args.decisionKind,
-    personality: "champion",
+    personality: args.personality,
     policyId: fullStrengthChampionPolicyId,
     requestedPolicyId: `champion:${championSnapshotId}`,
     checkpointId: championSnapshotId,
@@ -1012,6 +1053,7 @@ function fullStrengthTrace(args: {
     topActions: args.legalActions.slice(0, TRACE_TOP_ACTIONS),
     heuristic: {
       rolloutPolicy: fullStrengthChampionPolicyId,
+      searchProfile: args.telemetry.searchProfile,
       rolloutsPerMove: args.telemetry.rolloutsPerMove,
       bidRolloutsPerCandidate: args.telemetry.bidRolloutsPerCandidate,
       maxDepthTried: args.telemetry.maxDepthTried,

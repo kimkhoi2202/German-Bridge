@@ -5,6 +5,7 @@ import {
   type BotDecisionAction,
   type BotDecisionResult,
   type BotDecisionTrace,
+  isChampionPersonality,
   type Personality,
 } from "../bot";
 import type { Card } from "../cards";
@@ -51,7 +52,8 @@ export function chooseRuntimeBotCard(state: GameState, playerIdx: number): Card 
 
 export function chooseRuntimeBotBidWithTrace(state: GameState, playerIdx: number): BotDecisionResult<number> {
   const observation = createObservation(state, playerIdx);
-  if (personalityFor(state, playerIdx) !== "champion") {
+  const personality = personalityFor(state, playerIdx);
+  if (!isChampionPersonality(personality)) {
     return chooseBidWithTrace(observation);
   }
   if (observation.legalBids.length > MAX_RUNTIME_BID_CANDIDATES) {
@@ -67,7 +69,7 @@ export function chooseRuntimeBotBidWithTrace(state: GameState, playerIdx: number
       action: best.action,
       trace: runtimeTrace({
         decisionKind: "bid",
-        personality: "champion",
+        personality,
         chosenAction,
         legalActionCount: observation.legalBids.length,
         legalActions: scores.map((score) => bidTrace(score, chosenAction)),
@@ -80,7 +82,8 @@ export function chooseRuntimeBotBidWithTrace(state: GameState, playerIdx: number
 
 export function chooseRuntimeBotCardWithTrace(state: GameState, playerIdx: number): BotDecisionResult<Card> {
   const observation = createObservation(state, playerIdx);
-  if (personalityFor(state, playerIdx) !== "champion") {
+  const personality = personalityFor(state, playerIdx);
+  if (!isChampionPersonality(personality)) {
     return chooseCardWithTrace(observation);
   }
   if (observation.legalCards.length > MAX_RUNTIME_CARD_CANDIDATES) {
@@ -96,7 +99,7 @@ export function chooseRuntimeBotCardWithTrace(state: GameState, playerIdx: numbe
       action: best.action,
       trace: runtimeTrace({
         decisionKind: "card",
-        personality: "champion",
+        personality,
         chosenAction,
         legalActionCount: observation.legalCards.length,
         legalActions: scores.map((score) => cardTrace(score, chosenAction)),

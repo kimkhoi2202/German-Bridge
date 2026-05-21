@@ -12,6 +12,7 @@ export const BOT_MOOD_OPTIONS: readonly BotMoodOption[] = [
   { id: "mixed", label: "Mixed" },
   { id: "aggressive", label: "Aggressive" },
   { id: "champion", label: "Champion" },
+  { id: "champion_full", label: "Champion Full Strength" },
   { id: "gpt", label: "GPT" },
   { id: "gemini", label: "Gemini" },
 ];

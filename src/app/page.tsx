@@ -160,8 +160,9 @@ function LobbyContent() {
                     key={mood.id}
                     onClick={() => {
                       setBotMood(mood.id);
-                      if (mood.id === "champion") setDecks(2);
+                      if (mood.id === "champion" || mood.id === "champion_full") setDecks(2);
                     }}
+                    title={mood.label}
                   >
                     <span>{mood.label}</span>
                   </button>

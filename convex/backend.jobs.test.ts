@@ -293,6 +293,23 @@ describe("Convex backend game jobs", () => {
     expect(view.participants.slice(1).every((participant) => participant.personality === "champion")).toBe(true);
   });
 
+  it("accepts full-strength champion bots as a separate production option", async () => {
+    const t = convexTest({ schema, modules }) as TestHarness;
+    const player = await authedClient(t, "qa_champion_full_room");
+
+    const room = await player.mutation(api.rooms.create, {
+      playerCount: 4,
+      decks: 2,
+      tricksPerHand: 5,
+      botMood: "champion_full",
+    });
+    await player.mutation(api.rooms.start, { gameId: room.gameId, botMood: "champion_full" });
+
+    const view = await player.query(api.games.watch, { gameId: room.gameId });
+    expect(view.game.defaultBotMood).toBe("champion_full");
+    expect(view.participants.slice(1).every((participant) => participant.personality === "champion_full")).toBe(true);
+  });
+
   it("auto-joins shared setup room links into the next open seat", async () => {
     const t = convexTest({ schema, modules }) as TestHarness;
     const host = await authedClient(t, "qa_link_host");

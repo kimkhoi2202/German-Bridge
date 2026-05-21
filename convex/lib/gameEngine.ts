@@ -1,4 +1,10 @@
-import { chooseBidWithTrace, chooseCardWithTrace, type BotDecisionTrace, type Personality } from "../../src/lib/bot";
+import {
+  chooseBidWithTrace,
+  chooseCardWithTrace,
+  isChampionPersonality,
+  type BotDecisionTrace,
+  type Personality,
+} from "../../src/lib/bot";
 import type { Card } from "../../src/lib/cards";
 import { legalCards } from "../../src/lib/cards";
 import {
@@ -129,7 +135,7 @@ export function applyBotTurn(state: GameState) {
     const seatIdx = state.bidTurn;
     const observation = createObservation(state, seatIdx);
     const decision =
-      state.players[seatIdx]?.personality === "champion"
+      isChampionPersonality(state.players[seatIdx]?.personality)
         ? chooseRuntimeBotBidWithTrace(state, seatIdx)
         : chooseBidWithTrace(observation);
     const value = decision.action;
@@ -151,7 +157,7 @@ export function applyBotTurn(state: GameState) {
     const seatIdx = state.turnIdx;
     const observation = createObservation(state, seatIdx);
     const decision =
-      state.players[seatIdx]?.personality === "champion"
+      isChampionPersonality(state.players[seatIdx]?.personality)
         ? chooseRuntimeBotCardWithTrace(state, seatIdx)
         : chooseCardWithTrace(observation);
     const card = decision.action;

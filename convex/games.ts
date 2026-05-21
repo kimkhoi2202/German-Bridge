@@ -9,6 +9,7 @@ import {
 } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { placeBid as applyPlaceBid, playCard as applyPlayCard, settleTrick, type GameState } from "../src/lib/game";
+import { isChampionPersonality } from "../src/lib/bot";
 import { createObservation } from "../src/lib/botObservation";
 import {
   DEFAULT_GEMINI_BRIDGE_BIDDING_THINKING_LEVEL,
@@ -179,7 +180,14 @@ function autoTurnSeatIdx(state: GameState) {
 function isChampionBotTurn(state: GameState) {
   if (!isBotTurn(state)) return false;
   const seatIdx = autoTurnSeatIdx(state);
-  return seatIdx != null && state.players[seatIdx]?.personality === "champion";
+  return seatIdx != null && isChampionPersonality(state.players[seatIdx]?.personality);
+}
+
+function championWorkerSearchProfile(state: GameState) {
+  const seatIdx = autoTurnSeatIdx(state);
+  return seatIdx != null && state.players[seatIdx]?.personality === "champion_full"
+    ? "full-depth"
+    : "balanced";
 }
 
 function canAutoAdvanceState(state: GameState) {
@@ -693,6 +701,7 @@ async function requestChampionWorkerTurn(args: {
         sequence: args.expectedSequence,
         state: args.state,
         thinkMs,
+        searchProfile: championWorkerSearchProfile(args.state),
       }),
       signal: controller.signal,
     });
@@ -1708,7 +1717,7 @@ export const aiDebug = query({
         traceCount: traces.length,
         championTraceCount: traces.filter(
           (trace) =>
-            trace.personality === "champion" ||
+            isChampionPersonality(trace.personality) ||
             trace.policyId.startsWith("champion:") ||
             trace.requestedPolicyId.startsWith("champion:"),
         ).length,

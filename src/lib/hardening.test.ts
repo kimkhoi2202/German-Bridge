@@ -28,6 +28,7 @@ describe("hardening helpers", () => {
   it("sanitizes bot personalities and numeric arrays", () => {
     expect(sanitizePersonality("wild")).toBe("mixed");
     expect(sanitizePersonality("champion")).toBe("champion");
+    expect(sanitizePersonality("champion_full")).toBe("champion_full");
     expect(sanitizePersonality("gpt")).toBe("gpt");
     expect(sanitizeBotOverrides(["aggressive", "wild", null], 3)).toEqual([
       "aggressive",

@@ -7,7 +7,10 @@ import {
   chooseFullStrengthChampionCardWithTraceAsync,
   chooseFullStrengthChampionBidWithTrace,
   chooseFullStrengthChampionCardWithTrace,
+  normalizeFullStrengthSearchProfile,
+  type FullStrengthSearchProfile,
 } from "../src/lib/ai/fullStrengthChampion";
+import { isChampionPersonality } from "../src/lib/bot";
 import { createWorkerThreadChampionScorer, resolveChampionParallelWorkers } from "./parallelChampionScorer";
 
 const port = Number.parseInt(process.env.PORT ?? "8080", 10);
@@ -17,6 +20,7 @@ const maxThinkMs = Number.parseInt(
   10,
 );
 const parallelWorkerCount = resolveChampionParallelWorkers(process.env.CHAMPION_PARALLEL_WORKERS);
+const defaultSearchProfile = normalizeFullStrengthSearchProfile(process.env.CHAMPION_SEARCH_PROFILE);
 const parallelScorer = parallelWorkerCount > 1
   ? createWorkerThreadChampionScorer({ workerCount: parallelWorkerCount })
   : null;
@@ -26,6 +30,7 @@ type DecideBody = {
   sequence: number;
   state: GameState;
   thinkMs?: number;
+  searchProfile?: FullStrengthSearchProfile;
 };
 
 function jsonResponse(status: number, body: unknown) {
@@ -68,11 +73,12 @@ async function handleRequest(req: Request) {
   }
 
   const seatIdx = state.phase === "bidding" ? state.bidTurn : state.phase === "playing" ? state.turnIdx : null;
-  if (seatIdx == null || state.players[seatIdx]?.personality !== "champion") {
+  if (seatIdx == null || !isChampionPersonality(state.players[seatIdx]?.personality)) {
     return jsonResponse(400, { error: "not_champion_turn" });
   }
 
   const thinkMs = Math.min(Math.max(1, body.thinkMs ?? maxThinkMs), maxThinkMs);
+  const searchProfile = normalizeFullStrengthSearchProfile(body.searchProfile ?? defaultSearchProfile);
   const startedAt = Date.now();
   console.log(
     JSON.stringify({
@@ -83,15 +89,17 @@ async function handleRequest(req: Request) {
       seatIdx,
       player: state.players[seatIdx]?.name ?? null,
       thinkMs,
+      searchProfile,
     }),
   );
   if (state.phase === "bidding") {
     const decision = parallelScorer
       ? await chooseFullStrengthChampionBidWithTraceAsync(state, seatIdx, {
           thinkMs,
+          searchProfile,
           parallelScorer,
         })
-      : chooseFullStrengthChampionBidWithTrace(state, seatIdx, { thinkMs });
+      : chooseFullStrengthChampionBidWithTrace(state, seatIdx, { thinkMs, searchProfile });
     console.log(
       JSON.stringify({
         event: "champion_decision_completed",
@@ -121,9 +129,10 @@ async function handleRequest(req: Request) {
     const decision = parallelScorer
       ? await chooseFullStrengthChampionCardWithTraceAsync(state, seatIdx, {
           thinkMs,
+          searchProfile,
           parallelScorer,
         })
-      : chooseFullStrengthChampionCardWithTrace(state, seatIdx, { thinkMs });
+      : chooseFullStrengthChampionCardWithTrace(state, seatIdx, { thinkMs, searchProfile });
     console.log(
       JSON.stringify({
         event: "champion_decision_completed",
@@ -175,6 +184,7 @@ createServer(async (req, res) => {
   }
 }).listen(port, "0.0.0.0", () => {
   console.log(`Full-strength champion worker listening on :${port}`);
+  console.log(`Default champion search profile: ${defaultSearchProfile}`);
   if (parallelScorer) {
     console.log(`Parallel champion search enabled with ${parallelScorer.workerCount} worker threads`);
   }

@@ -16,7 +16,22 @@ import {
 } from "./ai/championSnapshot";
 import { tableAwareBidContext, tableAwareBidScoreAdjustment } from "./ai/biddingContext";
 
-export type Personality = "cautious" | "mixed" | "aggressive" | "champion" | "gpt" | "gemini";
+export type Personality =
+  | "cautious"
+  | "mixed"
+  | "aggressive"
+  | "champion"
+  | "champion_full"
+  | "gpt"
+  | "gemini";
+
+export type ChampionPersonality = Extract<Personality, "champion" | "champion_full">;
+
+export function isChampionPersonality(
+  personality: Personality | null | undefined,
+): personality is ChampionPersonality {
+  return personality === "champion" || personality === "champion_full";
+}
 
 type BidDecisionAction = {
   kind: "bid";
@@ -88,7 +103,7 @@ function finiteScore(score: number) {
 }
 
 function policyIdFor(personality: Personality) {
-  return personality === "champion" ? `champion:${championSnapshotId}` : `heuristic:${personality}`;
+  return isChampionPersonality(personality) ? `champion:${championSnapshotId}` : `heuristic:${personality}`;
 }
 
 function adjustedEquity(observation: BotObservation, personality: Personality) {
@@ -239,7 +254,7 @@ export function chooseBidWithTrace(observation: BotObservation): BotDecisionResu
   }
 
   const personality = personalityFor(observation);
-  if (personality === "champion") {
+  if (isChampionPersonality(personality)) {
     const rawExpectedBid = handEquity(observation.ownHand, observation.trumpSuit);
     const scores = scoreChampionBidActions(observation)
       .map((score) =>
@@ -412,7 +427,7 @@ export function chooseCardWithTrace(observation: BotObservation): BotDecisionRes
   }
 
   const personality = personalityFor(observation);
-  if (personality === "champion") {
+  if (isChampionPersonality(personality)) {
     const scores = scoreChampionCardActions({ ...observation, legalCards: legal });
     const best = scores[0];
     if (best?.card) {

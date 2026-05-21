@@ -143,6 +143,19 @@ describe("useMatch — store integration", () => {
     expect(s.players.slice(1).every((player) => player.personality === "champion")).toBe(true);
   });
 
+  it("can start a match against full-strength champion bots", () => {
+    useMatch.getState().startMatch({
+      playerCount: 4,
+      decks: 2,
+      tricksPerHand: 3,
+      botMood: "champion_full",
+      botOverrides: [],
+      playerName: "Hero",
+    });
+    const s = useMatch.getState().state!;
+    expect(s.players.slice(1).every((player) => player.personality === "champion_full")).toBe(true);
+  });
+
   it("sanitizes match setup and ignores stale player actions", () => {
     const m = useMatch.getState();
     m.startMatch({

@@ -491,6 +491,7 @@ function LiveGameContent() {
                       className={botMood === mood.id ? "on" : ""}
                       key={mood.id}
                       onClick={() => setBotMood(mood.id)}
+                      title={mood.label}
                     >
                       <span>{mood.label}</span>
                     </button>

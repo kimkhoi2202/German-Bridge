@@ -10,6 +10,7 @@ const PERSONALITIES: readonly Personality[] = [
   "mixed",
   "aggressive",
   "champion",
+  "champion_full",
   "gpt",
   "gemini",
 ];

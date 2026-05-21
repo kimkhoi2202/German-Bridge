@@ -9,7 +9,7 @@ describe("bot mood frontend options", () => {
   it("hides GPT and Gemini controls in production", () => {
     const moods = getBotMoodOptions({ nodeEnv: "production" }).map((option) => option.id);
 
-    expect(moods).toEqual(["cautious", "mixed", "aggressive", "champion"]);
+    expect(moods).toEqual(["cautious", "mixed", "aggressive", "champion", "champion_full"]);
     expect(shouldShowAiBotMoodControls({ nodeEnv: "production" })).toBe(false);
   });
 
@@ -24,6 +24,7 @@ describe("bot mood frontend options", () => {
     expect(botMoodForFrontend("gpt", { nodeEnv: "production" })).toBe("mixed");
     expect(botMoodForFrontend("gemini", { nodeEnv: "production" })).toBe("mixed");
     expect(botMoodForFrontend("champion", { nodeEnv: "production" })).toBe("champion");
+    expect(botMoodForFrontend("champion_full", { nodeEnv: "production" })).toBe("champion_full");
   });
 
   it("can temporarily re-enable AI controls with an explicit public flag", () => {
