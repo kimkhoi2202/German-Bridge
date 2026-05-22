@@ -6,14 +6,65 @@ import { MotionProvider } from "@/components/MotionProvider";
 import { ThemeApplier } from "@/components/ThemeApplier";
 import { Providers } from "./providers";
 
+const siteUrl = "https://germanbridge.app";
+const siteName = "German Bridge";
+const siteDescription =
+  "Play German Bridge online with private rooms, flexible 3-12 player tables, bots, ranked results, and polished card-table scoring.";
+
 export const metadata: Metadata = {
-  title: "German Bridge",
-  description: "A polished German Bridge table for 3–12 players.",
+  metadataBase: new URL(siteUrl),
+  applicationName: siteName,
+  title: {
+    default: "German Bridge | Online Card Game for 3-12 Players",
+    template: "%s | German Bridge",
+  },
+  description: siteDescription,
+  keywords: [
+    "German Bridge",
+    "German Bridge online",
+    "online card game",
+    "bridge card game",
+    "multiplayer card game",
+    "private card rooms",
+    "3 player card game",
+    "12 player card game",
+  ],
+  authors: [{ name: "German Bridge" }],
+  creator: "German Bridge",
+  publisher: "German Bridge",
+  alternates: {
+    canonical: "/",
+  },
+  openGraph: {
+    type: "website",
+    url: "/",
+    siteName,
+    title: "German Bridge | Online Card Game for 3-12 Players",
+    description: siteDescription,
+    locale: "en_US",
+  },
+  twitter: {
+    card: "summary",
+    title: "German Bridge | Online Card Game for 3-12 Players",
+    description: siteDescription,
+  },
+  robots: {
+    index: true,
+    follow: true,
+    googleBot: {
+      index: true,
+      follow: true,
+      "max-image-preview": "large",
+      "max-snippet": -1,
+      "max-video-preview": -1,
+    },
+  },
   icons: {
     icon: [{ url: "/favicon.svg", type: "image/svg+xml" }],
     shortcut: [{ url: "/favicon.svg", type: "image/svg+xml" }],
     apple: [{ url: "/favicon.svg", type: "image/svg+xml" }],
   },
+  manifest: "/manifest.webmanifest",
 };
 
 export const viewport: Viewport = {
@@ -22,10 +73,29 @@ export const viewport: Viewport = {
   themeColor: "#061513",
 };
 
+const structuredData = {
+  "@context": "https://schema.org",
+  "@type": "WebApplication",
+  name: siteName,
+  url: siteUrl,
+  description: siteDescription,
+  applicationCategory: "GameApplication",
+  operatingSystem: "Web Browser",
+  offers: {
+    "@type": "Offer",
+    price: "0",
+    priceCurrency: "USD",
+  },
+};
+
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" data-theme="emerald" className="gb-game-viewport">
       <body>
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData) }}
+        />
         <Providers>
           <MotionProvider>
             <BackendSettingsBridge />
