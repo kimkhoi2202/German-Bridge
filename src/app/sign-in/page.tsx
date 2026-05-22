@@ -29,7 +29,7 @@ function authErrorMessage(err: unknown, mode: Mode, username: string) {
     return `An account named ${username} already exists. I switched you to Sign in.`;
   }
   if (message.includes("invalid password") || message.includes("invalid credentials")) {
-    return "That username and password did not match.";
+    return "The username or password you entered is incorrect.";
   }
   if (message.includes("password must be")) {
     return "Password must be 8-128 characters.";
@@ -37,7 +37,7 @@ function authErrorMessage(err: unknown, mode: Mode, username: string) {
   if (message.includes("username")) {
     return "Username must be 3-20 lowercase letters, numbers, or underscores.";
   }
-  return mode === "signIn" ? "Could not sign in with those credentials." : "Could not create that account.";
+  return mode === "signIn" ? "The username or password you entered is incorrect." : "Could not create that account.";
 }
 
 export default function SignInPage() {
