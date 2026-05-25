@@ -1654,22 +1654,28 @@ input:focus-visible {
   gap: 12px;
 }
 
+@media (min-width: 1280px) {
+  .gb-setup-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
 .gb-setup-stepper {
   min-width: 0;
   display: grid;
+  justify-items: center;
   gap: 12px;
   border: 1px solid var(--control-border);
   border-radius: 16px;
   padding: 14px;
   background: oklch(0.08 0.014 160 / 0.18);
+  text-align: center;
 }
 
 .gb-setup-stepper-copy {
   min-width: 0;
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: center;
-  gap: 10px;
+  display: flex;
+  justify-content: center;
 }
 
 .gb-setup-stepper-icon,
@@ -1710,6 +1716,7 @@ input:focus-visible {
 }
 
 .gb-setup-stepper-control {
+  width: min(100%, 220px);
   display: grid;
   grid-template-columns: 40px minmax(56px, 1fr) 40px;
   gap: 8px;
@@ -8297,6 +8304,10 @@ input:focus-visible {
 }
 
 @media (max-width: 1120px) {
+  .gb-lobby {
+    align-items: start;
+  }
+
   .gb-lobby-layout {
     grid-template-columns: 1fr;
   }

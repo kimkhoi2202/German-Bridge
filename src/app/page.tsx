@@ -14,14 +14,10 @@ import {
 } from "react";
 import {
   ArrowRight,
-  BarChart01,
-  Grid01,
-  LayersTwo01,
   Minus,
   Plus,
   Star01,
   Trophy01,
-  Users01,
 } from "@untitledui/icons";
 import { api } from "../../convex/_generated/api";
 import { AuthGate } from "@/components/AuthGate";
@@ -132,9 +128,6 @@ function LobbyContent() {
   const max = Math.max(1, maxTricks(playerCount, decks));
   const safeTricks = Math.min(tricks, max);
   const safeStartingTricks = Math.min(startingTricks, safeTricks);
-  const totalCards = 52 * decks;
-  const largestHandCards = playerCount * safeTricks + 1;
-  const smallestHandCards = playerCount * safeStartingTricks + 1;
   const botStyleItems = MOODS.map((mood) => ({
     value: mood.id,
     ...BOT_STYLE_DETAILS[mood.id],
@@ -220,46 +213,32 @@ function LobbyContent() {
             <div className="gb-setup-grid">
               <SetupStepper
                 label="Players"
-                description="Seats at the private table."
                 value={playerCount}
                 min={3}
                 max={12}
                 set={setPlayerCount}
-                icon={<Users01 aria-hidden="true" />}
               />
               <SetupStepper
                 label="Decks"
-                description="Card supply for bigger tables."
                 value={decks}
                 min={1}
                 max={MAX_DECKS}
                 set={setDecks}
-                icon={<LayersTwo01 aria-hidden="true" />}
               />
               <SetupStepper
                 label="Starting hand"
-                description="First hand size in the match."
                 value={safeStartingTricks}
                 min={1}
                 max={safeTricks}
                 set={setStartingTricks}
-                icon={<Grid01 aria-hidden="true" />}
               />
               <SetupStepper
                 label="Max hand"
-                description={`Cap for this table is ${max}.`}
                 value={safeTricks}
                 min={1}
                 max={max}
                 set={setTricks}
-                icon={<BarChart01 aria-hidden="true" />}
               />
-            </div>
-
-            <div className="gb-table-summary" aria-label="Room summary">
-              <SummaryMetric label="Hand range" value={`${safeStartingTricks}-${safeTricks}`} />
-              <SummaryMetric label="Cards used" value={`${smallestHandCards}-${largestHandCards}`} />
-              <SummaryMetric label="Total cards" value={totalCards} />
             </div>
 
             <div className="gb-field gb-bot-field">
@@ -350,20 +329,16 @@ function MineRating() {
 
 function SetupStepper({
   label,
-  description,
   value,
   min,
   max,
   set,
-  icon,
 }: {
   label: string;
-  description: string;
   value: number;
   min: number;
   max: number;
   set: (value: number) => void;
-  icon: ReactNode;
 }) {
   const update = (next: number) => {
     if (!Number.isFinite(next)) return;
@@ -374,11 +349,7 @@ function SetupStepper({
   return (
     <div className="gb-setup-stepper">
       <div className="gb-setup-stepper-copy">
-        <span className="gb-setup-stepper-icon">{icon}</span>
-        <span>
-          <span className="gb-setup-stepper-label">{label}</span>
-          <span className="gb-setup-stepper-description">{description}</span>
-        </span>
+        <span className="gb-setup-stepper-label">{label}</span>
       </div>
       <div className="gb-setup-stepper-control">
         <Button
@@ -412,15 +383,6 @@ function SetupStepper({
           iconLeading={Plus}
         />
       </div>
-    </div>
-  );
-}
-
-function SummaryMetric({ label, value }: { label: string; value: string | number }) {
-  return (
-    <div className="gb-summary-metric">
-      <span>{label}</span>
-      <strong className="mono">{value}</strong>
     </div>
   );
 }
