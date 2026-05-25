@@ -18,6 +18,7 @@ import {
 } from "@/lib/game";
 import { maxTricks, type Card } from "@/lib/cards";
 import type { Personality } from "@/lib/bot";
+import { botMoodForFrontend } from "@/lib/botOptions";
 import {
   clampDecks,
   clampInteger,
@@ -95,7 +96,7 @@ function buildPlayers(args: {
   botOverrides: (Personality | null)[];
   playerName: string;
 }): Player[] {
-  const moods: Personality[] = ["cautious", "mixed", "aggressive"];
+  const selectedBotMood = botMoodForFrontend(args.botMood);
   const me: Player = {
     id: "you",
     name: sanitizePlayerName(args.playerName),
@@ -104,13 +105,11 @@ function buildPlayers(args: {
   };
   const bots: Player[] = Array.from({ length: args.playerCount - 1 }, (_, i) => {
     const ov = sanitizeBotOverrides(args.botOverrides, args.playerCount - 1)[i];
-    const baseMood: Personality =
-      args.botMood === "mixed" ? moods[i % 3] : args.botMood;
     return {
       id: `bot${i}`,
       name: BOT_NAMES[i % BOT_NAMES.length],
       isHuman: false,
-      personality: ov ?? baseMood,
+      personality: ov ? botMoodForFrontend(ov) : selectedBotMood,
     };
   });
   return [me, ...bots];

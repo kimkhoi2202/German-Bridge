@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { humanSeatPos, seatPos } from "./tableLayout";
 import {
@@ -196,6 +196,45 @@ describe("seatPos", () => {
     expect(container.querySelector(".gb-center-meta")).not.toBeInTheDocument();
   });
 
+  it("labels player chips as bids until card play starts", () => {
+    const { container, rerender } = render(
+      <TableView state={tableState({ phase: "bidding", bids: [2, 1, 0], won: [0, 0, 0] })} />,
+    );
+
+    expect(container.querySelector(".gb-seat-human")).toHaveTextContent("bid 2");
+    expect(container.querySelector(".gb-seat-human")).not.toHaveTextContent("0/2");
+
+    rerender(<TableView state={tableState({ phase: "trump", bids: [2, 1, 0], won: [0, 0, 0] })} />);
+    expect(container.querySelector(".gb-seat-human")).toHaveTextContent("bid 2");
+
+    rerender(<TableView state={tableState({ phase: "playing", bids: [2, 1, 0], won: [0, 0, 0] })} />);
+    expect(container.querySelector(".gb-seat-human")).toHaveTextContent("0/2");
+    expect(container.querySelector(".gb-seat-human")).not.toHaveTextContent("2/0");
+  });
+
+  it("keeps unplaced bids visible as bid placeholders on crowded mobile chips", () => {
+    const { container } = render(
+      <TableView state={tableState({ phase: "bidding", bids: [null, null, 3], won: [0, 0, 0] })} />,
+    );
+
+    expect(container.querySelector(".gb-seat-human")).toHaveTextContent("bid –");
+    const opponentSeats = Array.from(container.querySelectorAll(".gb-felt > .gb-seat:not(.gb-seat-human)"));
+    expect(opponentSeats[0]).toHaveTextContent("bid –");
+    expect(opponentSeats[1]).toHaveTextContent("bid 3");
+  });
+
+  it("keeps secondary table actions inside a compact HUD menu", () => {
+    render(<TableView state={tableState()} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Menu" }));
+
+    const menu = screen.getByRole("menu");
+    expect(within(menu).getByRole("menuitem", { name: "Lobby" })).toBeInTheDocument();
+    expect(within(menu).getByRole("menuitem", { name: "History 0" })).toBeInTheDocument();
+    expect(within(menu).getByRole("menuitem", { name: "Leaderboard" })).toBeInTheDocument();
+    expect(within(menu).getByRole("menuitem", { name: "Quit" })).toBeInTheDocument();
+  });
+
   it("uses the custom abandon confirmation instead of the browser confirm", async () => {
     const handleAbandon = vi.fn();
     const confirmSpy = vi.spyOn(window, "confirm").mockImplementation(() => true);
@@ -218,6 +257,29 @@ describe("seatPos", () => {
     expect(handleAbandon).toHaveBeenCalledTimes(1);
     expect(confirmSpy).not.toHaveBeenCalled();
     confirmSpy.mockRestore();
+  });
+
+  it("explains that another human can keep playing when you leave", () => {
+    const handleAbandon = vi.fn();
+    render(
+      <TableView
+        state={tableState({
+          players: [
+            players[0]!,
+            { id: "guest", name: "Guest", isHuman: true, personality: "mixed" },
+            players[2]!,
+          ],
+        })}
+        onAbandon={handleAbandon}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Quit" }));
+
+    expect(screen.getByRole("dialog", { name: "Leave this table?" })).toBeInTheDocument();
+    expect(screen.getByText(/Champion will take over your seat/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Leave table" }));
+    expect(handleAbandon).toHaveBeenCalledTimes(1);
   });
 
   it("offers desktop pre-move on right-click before the lead suit is known", () => {

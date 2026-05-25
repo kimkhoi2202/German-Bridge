@@ -78,6 +78,37 @@ describe("RoundSummary", () => {
 
     expect(within(rows[3] as HTMLElement).getByText("Dax")).toBeInTheDocument();
     expect(rows[3]).toHaveTextContent("→ 5");
+    expect(screen.queryByText(/Made bid: \+10 plus bid/)).not.toBeInTheDocument();
+  });
+
+  it("uses a compact summary card for large tables", () => {
+    const largePlayers = Array.from({ length: 10 }, (_, index) => ({
+      id: `p${index}`,
+      name: `Player ${index + 1}`,
+      isHuman: index === 0,
+      personality: "mixed" as const,
+    }));
+    const state = {
+      ...roundEndState(),
+      players: largePlayers,
+      history: [
+        {
+          round: 1,
+          trump,
+          bids: largePlayers.map(() => 0),
+          won: largePlayers.map(() => 0),
+          scores: largePlayers.map(() => 10),
+          dealerIdx: 0,
+        },
+      ],
+      bids: largePlayers.map(() => 0),
+      won: largePlayers.map(() => 0),
+      hands: largePlayers.map(() => []),
+    };
+    const { container } = render(<RoundSummary state={state} canAdvance onAdvance={() => undefined} />);
+
+    expect(container.querySelector(".gb-summary-card")).toHaveClass("many-players");
+    expect(container.querySelectorAll(".gb-summary-row")).toHaveLength(10);
   });
 
   it("shows the advance button for the host", () => {

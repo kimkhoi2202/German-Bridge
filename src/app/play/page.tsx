@@ -18,14 +18,7 @@ export default function PlayIndexPage() {
 
 function PlayIndexContent() {
   const router = useRouter();
-  const rooms = useQuery(api.rooms.listMine);
-  const activeGame = (rooms ?? [])
-    .filter((room) => room.status === "active")
-    .sort(
-      (a, b) =>
-        (b.startedAt ?? b.updatedAt ?? b.createdAt) -
-        (a.startedAt ?? a.updatedAt ?? a.createdAt),
-    )[0];
+  const activeGame = useQuery(api.rooms.activeMine);
   const activeGameId = activeGame?._id;
   useGameViewportLock();
 

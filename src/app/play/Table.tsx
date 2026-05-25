@@ -270,6 +270,7 @@ export function TableView({
   const [historyOpen, setHistoryOpen] = useState(false);
   const [leaderboardOpen, setLeaderboardOpen] = useState(false);
   const [abandonConfirmOpen, setAbandonConfirmOpen] = useState(false);
+  const [tableMenuOpen, setTableMenuOpen] = useState(false);
   const [tableFanMaxWidth, setTableFanMaxWidth] = useState(780);
   const [flights, setFlights] = useState<CardFlight[]>([]);
   const [collectFlights, setCollectFlights] = useState<TrickCollectFlight[]>([]);
@@ -283,6 +284,7 @@ export function TableView({
   const leaderboardTitleId = useId();
   const abandonTitleId = useId();
   const abandonBodyId = useId();
+  const tableMenuId = useId();
   const originRefs = useRef(new Map<number, HTMLElement>());
   const winnerRefs = useRef(new Map<number, HTMLElement>());
   const targetRefs = useRef(new Map<string, HTMLElement>());
@@ -376,7 +378,13 @@ export function TableView({
   }, [clearCollectTimer]);
 
   useEffect(() => {
-    const updateFanWidth = () => setTableFanMaxWidth(Math.min(window.innerWidth - 32, 780));
+    const updateFanWidth = () => {
+      const lowLandscape = window.innerHeight <= 520 && window.innerWidth > window.innerHeight;
+      const maxWidth = lowLandscape
+        ? Math.max(240, Math.min(window.innerWidth - 280, window.innerHeight * 0.82, 320))
+        : Math.min(window.innerWidth - 32, 780);
+      setTableFanMaxWidth(maxWidth);
+    };
     updateFanWidth();
     window.addEventListener("resize", updateFanWidth);
     return () => window.removeEventListener("resize", updateFanWidth);
@@ -786,14 +794,27 @@ export function TableView({
   const isHumanActing =
     (state.phase === "bidding" && state.bidTurn === 0) ||
     (state.phase === "playing" && state.turnIdx === 0 && state.trickWinner == null);
-  const trickGapBase = trickCards >= 10 ? 4 : trickCards >= 8 ? 6 : trickCards >= 6 ? 8 : 10;
-  const trickCardMin = trickCards >= 10 ? 44 : trickCards >= 8 ? 50 : trickCards >= 6 ? 58 : 70;
+  const quitWillUseChampionReplacement =
+    !!onAbandon && state.players.filter((player) => player.isHuman).length > 1;
+  const compactTrickViewport = tableFanMaxWidth < 520;
+  const trickGapBase = compactTrickViewport
+    ? trickCards >= 8 ? 3 : trickCards >= 6 ? 4 : 6
+    : trickCards >= 10 ? 4 : trickCards >= 8 ? 6 : trickCards >= 6 ? 8 : 10;
+  const trickCardMin = compactTrickViewport
+    ? trickCards >= 8 ? 34 : trickCards >= 6 ? 40 : trickCards >= 4 ? 46 : 54
+    : trickCards >= 10 ? 44 : trickCards >= 8 ? 50 : trickCards >= 6 ? 58 : 70;
+  const trickCardMax = compactTrickViewport
+    ? trickCards >= 6 ? 46 : trickCards >= 4 ? 52 : trickCards >= 3 ? 60 : 76
+    : 104;
   const playedCardSize = trickCards
     ? Math.max(
         trickCardMin,
-        Math.min(104, Math.floor((tableFanMaxWidth - (trickCards - 1) * trickGapBase) / trickCards)),
+        Math.min(
+          trickCardMax,
+          Math.floor((tableFanMaxWidth - (trickCards - 1) * trickGapBase) / trickCards),
+        ),
       )
-    : 104;
+    : trickCardMax;
   const playedCardGap = trickCards > 1
     ? Math.max(
         3,
@@ -812,6 +833,77 @@ export function TableView({
   const tableDecks = `${state.decks} deck${state.decks === 1 ? "" : "s"}`;
 
   const totalBid = state.bids.filter((b) => b != null).reduce<number>((a, b) => a + (b ?? 0), 0);
+  const showBidOnlyScores =
+    state.phase === "bidding" || state.phase === "trump" || state.phase === "dealing";
+  const scoreMeta = (seatIdx: number) => {
+    const bid = state.bids[seatIdx];
+    const bidLabel = bid == null ? "–" : bid;
+    const won = state.won[seatIdx] ?? 0;
+    if (showBidOnlyScores) {
+      return (
+        <>
+          <span className="gb-seat-meta-long">
+            bid <b>{bidLabel}</b>
+          </span>
+          <span className="gb-seat-meta-short">
+            bid <b>{bidLabel}</b>
+          </span>
+        </>
+      );
+    }
+    if (bid == null) return null;
+    return (
+      <>
+        <span className="gb-seat-meta-long">
+          won <b>{won}</b> · bid <b>{bid}</b>
+        </span>
+        <span className="gb-seat-meta-short">
+          <b>{won}</b>/<b>{bid}</b>
+        </span>
+      </>
+    );
+  };
+  const tableStatus =
+    state.phase === "bidding"
+      ? state.bidTurn === 0
+        ? "Your bid"
+        : `${state.players[state.bidTurn]?.name ?? "Player"} bidding`
+      : state.phase === "playing" && state.trickWinner == null
+        ? state.turnIdx === 0
+          ? "Your turn"
+          : `${state.players[state.turnIdx]?.name ?? "Player"} to play`
+        : state.phase === "trick-end" && state.trickWinner != null
+          ? `${state.players[state.trickWinner]?.name ?? "Player"} won trick`
+          : state.phase === "round-end"
+            ? "Hand settled"
+            : state.phase === "match-end"
+              ? "Match complete"
+              : state.phase === "trump"
+                ? "Trump revealed"
+                : state.phase === "dealing"
+                  ? "Dealing"
+                  : "Table ready";
+
+  const openHistory = () => {
+    setTableMenuOpen(false);
+    setLeaderboardOpen(false);
+    setHistoryOpen(true);
+  };
+  const openLeaderboard = () => {
+    setTableMenuOpen(false);
+    setHistoryOpen(false);
+    setLeaderboardOpen(true);
+  };
+  const openLobby = () => {
+    setTableMenuOpen(false);
+    router.push("/");
+  };
+  const openAbandonConfirm = () => {
+    setTableMenuOpen(false);
+    setHistoryOpen(false);
+    setLeaderboardOpen(false);
+    setAbandonConfirmOpen(true);
+  };
 
   return (
     <div
@@ -820,25 +912,31 @@ export function TableView({
     >
       {/* HUD */}
       <div className="gb-hud">
-        <div className="gb-hud-pill">
+        <div className="gb-hud-pill gb-hud-table">
           <span className="lbl">Table</span>
           <span className="mono">
             {tablePlayers} · {tableDecks}
           </span>
         </div>
-        <div className="gb-hud-pill">
+        <div className="gb-hud-pill gb-hud-hand">
           <span className="lbl">Hand</span>
           <span className="mono">
             {formatCurrentHand(state.round, state.maxRounds)}
           </span>
         </div>
-        <div className="gb-hud-pill">
+        <div className="gb-hud-pill gb-hud-status-pill">
+          <span className="lbl gb-status-label">Status</span>
+          <span className="mono gb-status-text">{tableStatus}</span>
+          <span className="lbl gb-mobile-total-label">Total bid</span>
+          <span className="mono gb-mobile-total-value">{totalBid}</span>
+        </div>
+        <div className="gb-hud-pill gb-hud-bids">
           <span className="lbl">Total Bids</span>
           <span className="mono">
             {totalBid}
           </span>
         </div>
-        <div className="gb-hud-pill">
+        <div className="gb-hud-pill gb-hud-cards-played">
           <span className="lbl">Total Cards Played</span>
           <span className="mono">
             {state.trickIdx}/{state.tricksTotal}
@@ -855,40 +953,59 @@ export function TableView({
         <div className="gb-hud-spacer" />
         <button
           type="button"
-          className="gb-hud-btn history"
+          className="gb-hud-btn history gb-hud-action"
           aria-haspopup="dialog"
           aria-expanded={historyOpen}
-          onClick={() => {
-            setLeaderboardOpen(false);
-            setHistoryOpen(true);
-          }}
+          onClick={openHistory}
         >
           <span>History</span>
           <span className="mono">{playLog.length}</span>
         </button>
         <button
           type="button"
-          className="gb-hud-btn history"
+          className="gb-hud-btn history gb-hud-action"
           aria-haspopup="dialog"
           aria-expanded={leaderboardOpen}
-          onClick={() => {
-            setHistoryOpen(false);
-            setLeaderboardOpen(true);
-          }}
+          onClick={openLeaderboard}
         >
           <span>Leaderboard</span>
         </button>
         <button
           type="button"
-          className="gb-hud-btn danger"
-          onClick={() => {
-            setHistoryOpen(false);
-            setLeaderboardOpen(false);
-            setAbandonConfirmOpen(true);
-          }}
+          className="gb-hud-btn danger gb-hud-action"
+          onClick={openAbandonConfirm}
         >
           Quit
         </button>
+        <div className="gb-hud-menu-wrap">
+          <button
+            type="button"
+            className="gb-hud-btn gb-hud-menu-btn"
+            aria-controls={tableMenuId}
+            aria-expanded={tableMenuOpen}
+            aria-haspopup="menu"
+            onClick={() => setTableMenuOpen((open) => !open)}
+          >
+            Menu
+          </button>
+          {tableMenuOpen && (
+            <div id={tableMenuId} className="gb-table-menu" role="menu">
+              <button type="button" role="menuitem" onClick={openLobby}>
+                Lobby
+              </button>
+              <button type="button" role="menuitem" onClick={openHistory}>
+                <span>History</span>
+                <span className="mono">{playLog.length}</span>
+              </button>
+              <button type="button" role="menuitem" onClick={openLeaderboard}>
+                Leaderboard
+              </button>
+              <button type="button" role="menuitem" className="danger" onClick={openAbandonConfirm}>
+                Quit
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Stage */}
@@ -959,8 +1076,10 @@ export function TableView({
                           }
                         >
                           <div className="gb-trick-name">
-                            <span>{index + 1}</span>
-                            {state.players[p.playerIdx]?.name.split(" ")[0]}
+                            <span className="gb-trick-order">{index + 1}</span>
+                            <span className="gb-trick-player-name">
+                              {state.players[p.playerIdx]?.name.split(" ")[0]}
+                            </span>
                           </div>
                           <PlayingCard card={p.card} size={playedCardSize} priority />
                         </motion.div>
@@ -1004,16 +1123,8 @@ export function TableView({
                           />
                         )}
                       </div>
-                      <div className="gb-seat-meta">
-                        {state.bids[i] != null ? (
-                          <>
-                            bid <b>{state.bids[i]}</b> · won <b>{state.won[i] ?? 0}</b>
-                          </>
-                        ) : state.phase === "bidding" ? (
-                          <i>thinking…</i>
-                        ) : (
-                          <i>—</i>
-                        )}
+                      <div className={"gb-seat-meta" + (showBidOnlyScores || state.bids[i] != null ? " has-score" : " is-status")}>
+                        {scoreMeta(i)}
                       </div>
                     </div>
                     {isDealer && (
@@ -1044,16 +1155,8 @@ export function TableView({
                       />
                     )}
                   </div>
-                  <div className="gb-seat-meta">
-                    {state.bids[0] != null ? (
-                      <>
-                        bid <b>{state.bids[0]}</b> · won <b>{state.won[0] ?? 0}</b>
-                      </>
-                    ) : state.phase === "bidding" ? (
-                      <i>place your bid</i>
-                    ) : (
-                      <i>—</i>
-                    )}
+                  <div className={"gb-seat-meta" + (showBidOnlyScores || state.bids[0] != null ? " has-score" : " is-status")}>
+                    {scoreMeta(0)}
                   </div>
                 </div>
                 {state.dealerIdx === 0 && <div className="gb-dealer-chip">D</div>}
@@ -1220,6 +1323,7 @@ export function TableView({
           <AbandonMatchModal
             titleId={abandonTitleId}
             bodyId={abandonBodyId}
+            willUseChampionReplacement={quitWillUseChampionReplacement}
             onCancel={closeAbandonConfirm}
             onConfirm={confirmAbandonMatch}
           />
@@ -1526,11 +1630,13 @@ function ModalCloseButton({
 const AbandonMatchModal = memo(function AbandonMatchModal({
   titleId,
   bodyId,
+  willUseChampionReplacement,
   onCancel,
   onConfirm,
 }: {
   titleId: string;
   bodyId: string;
+  willUseChampionReplacement: boolean;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
@@ -1542,6 +1648,13 @@ const AbandonMatchModal = memo(function AbandonMatchModal({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [onCancel]);
+
+  const eyebrow = willUseChampionReplacement ? "Leave table" : "Quit match";
+  const title = willUseChampionReplacement ? "Leave this table?" : "Abandon this match?";
+  const body = willUseChampionReplacement
+    ? "Champion will take over your seat. You can reclaim it later by joining with the invite code."
+    : "Your current table will close and progress from this match will be lost.";
+  const confirmLabel = willUseChampionReplacement ? "Leave table" : "Quit match";
 
   return (
     <motion.div
@@ -1568,16 +1681,16 @@ const AbandonMatchModal = memo(function AbandonMatchModal({
           <Icon name="warning" size={22} />
         </div>
         <div className="gb-abandon-copy">
-          <div className="eyebrow">Quit match</div>
-          <h2 id={titleId}>Abandon this match?</h2>
-          <p id={bodyId}>Your current table will close and progress from this match will be lost.</p>
+          <div className="eyebrow">{eyebrow}</div>
+          <h2 id={titleId}>{title}</h2>
+          <p id={bodyId}>{body}</p>
         </div>
         <div className="gb-abandon-actions">
           <button type="button" className="gb-abandon-btn secondary" onClick={onCancel}>
             Stay
           </button>
           <button type="button" className="gb-abandon-btn danger" onClick={onConfirm} autoFocus>
-            Quit match
+            {confirmLabel}
           </button>
         </div>
       </motion.section>

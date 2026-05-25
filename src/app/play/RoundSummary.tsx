@@ -52,7 +52,7 @@ export function RoundSummary({
       aria-modal="true"
       aria-labelledby={titleId}
     >
-      <div className="gb-summary-card">
+      <div className={"gb-summary-card" + (rankedPlayers.length > 8 ? " many-players" : "")}>
         <div className="gb-summary-head">
           <div>
             <div className="eyebrow">Hand settled</div>
@@ -65,14 +65,15 @@ export function RoundSummary({
             </div>
           )}
         </div>
-
         <div className="gb-summary-rows">
           {rankedPlayers.map(({ player, playerIndex, total, handScore, bid, won }) => {
             const made = bid === won;
+            const handScoreLabel = handScore >= 0 ? `+${handScore}` : String(handScore);
             return (
               <div
                 key={player.id}
                 className={"gb-summary-row " + (made ? "made" : "missed")}
+                title={`${player.name}: bid ${bid}, took ${won}, hand score ${handScoreLabel}, total ${total}`}
               >
                 <Avatar name={player.name} seed={playerIndex} size={32} />
                 <div className="gb-sum-name">{player.name}</div>
@@ -82,10 +83,13 @@ export function RoundSummary({
                 <div className="gb-sum-won">
                   took <b>{won}</b>
                 </div>
-                <div className={"gb-sum-delta " + (handScore >= 0 ? "pos" : "neg")}>
-                  {handScore >= 0 ? `+${handScore}` : handScore}
+                <div
+                  className={"gb-sum-delta " + (handScore >= 0 ? "pos" : "neg")}
+                  aria-label={`Hand score ${handScoreLabel}`}
+                >
+                  {handScoreLabel}
                 </div>
-                <div className="gb-sum-cum mono">→ {total}</div>
+                <div className="gb-sum-cum mono" aria-label={`Total score ${total}`}>→ {total}</div>
               </div>
             );
           })}

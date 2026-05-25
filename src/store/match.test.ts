@@ -113,7 +113,7 @@ describe("useMatch — store integration", () => {
     expect(useMatch.getState().state).toBeNull();
   });
 
-  it("respects per-bot personality overrides", () => {
+  it("normalizes removed bot styles to Champion for local matches", () => {
     useMatch.getState().startMatch({
       playerCount: 4,
       decks: 1,
@@ -124,9 +124,9 @@ describe("useMatch — store integration", () => {
     });
     const s = useMatch.getState().state!;
     expect(s.players[0].isHuman).toBe(true);
-    expect(s.players[1].personality).toBe("cautious"); // global default
-    expect(s.players[2].personality).toBe("aggressive"); // override
-    expect(s.players[3].personality).toBe("cautious");
+    expect(s.players[1].personality).toBe("champion");
+    expect(s.players[2].personality).toBe("champion");
+    expect(s.players[3].personality).toBe("champion");
   });
 
   it("can start a match against champion snapshot bots", () => {
@@ -172,8 +172,8 @@ describe("useMatch — store integration", () => {
     expect(s.decks).toBe(4);
     expect(s.tricksPerHand).toBe(17);
     expect(s.players[0].name).toBe("A Very Very Very Very Lo");
-    expect(s.players[1].personality).toBe("aggressive");
-    expect(s.players[2].personality).toBe("mixed");
+    expect(s.players[1].personality).toBe("champion");
+    expect(s.players[2].personality).toBe("champion");
 
     expect(() => m.bid(0, 3)).not.toThrow();
     expect(() => m.play(0, { r: "A", s: "s", d: 0, key: "missing" })).not.toThrow();

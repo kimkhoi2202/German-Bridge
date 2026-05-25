@@ -6,8 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { AuthGate } from "@/components/AuthGate";
-import type { Personality } from "@/lib/bot";
-import { botMoodForFrontend, getBotMoodOptions } from "@/lib/botOptions";
+import { botMoodForFrontend, getBotMoodOptions, type ActiveBotMood } from "@/lib/botOptions";
 import type { Card } from "@/lib/cards";
 import { playCard as applyLocalPlayCard, type GameState } from "@/lib/game";
 import { Avatar } from "@/components/Avatar";
@@ -64,11 +63,10 @@ function LiveGameContent() {
   const placeBid = useMutation(api.games.placeBid);
   const playCard = useMutation(api.games.playCard);
   const advanceRound = useMutation(api.games.advanceRound);
-  const touchPresence = useMutation(api.games.touchPresence);
   const nudgeAutoTurn = useMutation(api.games.nudgeAutoTurn);
   const cardBack = useSettings((s) => s.cardBack);
   const layout = useSettings((s) => s.layout);
-  const [botMood, setBotMood] = useState<Personality>("mixed");
+  const [botMood, setBotMood] = useState<ActiveBotMood>("champion");
   const [error, setError] = useState<string | null>(null);
   const [pendingBid, setPendingBid] = useState(false);
   const [pendingAdvance, setPendingAdvance] = useState(false);
@@ -85,20 +83,11 @@ function LiveGameContent() {
   useGameViewportLock();
 
   useEffect(() => {
-    if (!shouldWatchRoom) return;
-    void touchPresence({ gameId, status: "online" }).catch(() => {});
-    const interval = window.setInterval(() => {
-      void touchPresence({ gameId, status: "online" }).catch(() => {});
-    }, 20_000);
-    return () => {
-      window.clearInterval(interval);
-      void touchPresence({ gameId, status: "offline" }).catch(() => {});
-    };
-  }, [gameId, shouldWatchRoom, touchPresence]);
-
-  useEffect(() => {
     if (!joinStatus || joinStatus.participantSeatIdx != null) return;
-    if (joinStatus.status !== "setup" || joinStatus.openSeatIdx == null) return;
+    const canJoinSetup = joinStatus.status === "setup" && joinStatus.openSeatIdx != null;
+    const canReclaimActiveSeat =
+      joinStatus.status === "active" && joinStatus.reclaimSeatIdx != null;
+    if (!canJoinSetup && !canReclaimActiveSeat) return;
     if (autoJoinRequestedRef.current) return;
     autoJoinRequestedRef.current = true;
     setError(null);
@@ -143,7 +132,7 @@ function LiveGameContent() {
     if (autoTurnNudgeRef.current === nudgeKey) return;
     autoTurnNudgeRef.current = nudgeKey;
 
-    const delay = state.phase === "bidding" || state.phase === "playing" ? 1600 : 2200;
+    const delay = state.phase === "bidding" || state.phase === "playing" ? 9000 : 6000;
     const timer = window.setTimeout(() => {
       void nudgeAutoTurn({ gameId }).catch(() => {});
     }, delay);
@@ -349,7 +338,9 @@ function LiveGameContent() {
     const message =
       error ??
       (joinStatus.status !== "setup"
-        ? joinStatus.status === "active"
+        ? joinStatus.status === "active" && joinStatus.reclaimSeatIdx != null
+          ? "Reclaiming your seat"
+          : joinStatus.status === "active"
           ? "Room has already started"
           : "Room is no longer joinable"
         : joinStatus.openSeatIdx == null
