@@ -90,7 +90,7 @@ const structuredData = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" data-theme="emerald" className="gb-game-viewport">
+    <html lang="en" data-theme="emerald" className="gb-game-viewport dark-mode">
       <body>
         <script
           type="application/ld+json"
