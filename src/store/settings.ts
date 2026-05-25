@@ -3,8 +3,7 @@
 
 import { create } from "zustand";
 import { persist, createJSONStorage } from "zustand/middleware";
-import type { Personality } from "@/lib/bot";
-import { botMoodForFrontend } from "@/lib/botOptions";
+import { botMoodForFrontend, type ActiveBotMood } from "@/lib/botOptions";
 import {
   clampDecks,
   clampPlayers,
@@ -38,7 +37,7 @@ export interface Settings {
   defaultDecks: number;
   defaultStartingTricksPerHand: number;
   defaultTricksPerHand: number;
-  defaultBotMood: Personality;
+  defaultBotMood: ActiveBotMood;
   /** Display name for the human player. */
   playerName: string;
 }
@@ -58,7 +57,7 @@ const DEFAULTS: Settings = {
   defaultDecks: 2,
   defaultStartingTricksPerHand: 1,
   defaultTricksPerHand: 10,
-  defaultBotMood: "mixed",
+  defaultBotMood: "champion",
   playerName: "You",
 };
 

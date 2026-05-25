@@ -28,7 +28,7 @@ describe("settings hardening", () => {
     expect(sanitized.defaultPlayers).toBe(12);
     expect(sanitized.defaultDecks).toBe(4);
     expect(sanitized.defaultTricksPerHand).toBe(17);
-    expect(sanitized.defaultBotMood).toBe("mixed");
+    expect(sanitized.defaultBotMood).toBe("champion");
     expect(sanitized.playerName).toBe("Mina Harker");
   });
 });

@@ -6,7 +6,12 @@ import { useEffect } from "react";
 
 function SessionLoadingScreen() {
   return (
-    <div className="gb-play-screen gb-route-fallback gb-session-screen" role="status" aria-live="polite">
+    <div
+      className="gb-play-screen gb-route-fallback gb-session-screen"
+      role="status"
+      aria-label="Loading German Bridge"
+      aria-live="polite"
+    >
       <div className="gb-session-shell">
         <div className="gb-session-brand" aria-label="German Bridge">
           <div className="gb-wordmark-rule" aria-hidden="true" />
@@ -20,12 +25,6 @@ function SessionLoadingScreen() {
           <span className="gb-session-card card-1" />
           <span className="gb-session-card card-2" />
           <span className="gb-session-card card-3" />
-        </div>
-
-        <div className="gb-session-copy">
-          <div className="eyebrow">Private table</div>
-          <div className="gb-session-title">Taking your seat</div>
-          <div className="gb-session-status">Checking session</div>
         </div>
 
         <div className="gb-session-progress" aria-hidden="true">

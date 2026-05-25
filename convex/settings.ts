@@ -13,7 +13,7 @@ const DEFAULT_SETTINGS = {
   defaultDecks: 2,
   defaultStartingTricksPerHand: 1,
   defaultTricksPerHand: 10,
-  defaultBotMood: "mixed" as const,
+  defaultBotMood: "champion" as const,
 };
 
 const theme = v.union(v.literal("emerald"), v.literal("midnight"), v.literal("graphite"));
@@ -49,6 +49,10 @@ function sanitizeMatchDefaults(players: number, decks: number, startingTricks: n
   return { defaultPlayers, defaultDecks, defaultStartingTricksPerHand, defaultTricksPerHand };
 }
 
+function supportedBotMood(mood: unknown): "champion" | "champion_full" {
+  return mood === "champion_full" ? "champion_full" : "champion";
+}
+
 export const get = query({
   args: {},
   handler: async (ctx) => {
@@ -57,7 +61,11 @@ export const get = query({
       .query("userSettings")
       .withIndex("by_userId", (q) => q.eq("userId", userId))
       .unique();
-    return settings ? { ...DEFAULT_SETTINGS, ...settings } : { ...DEFAULT_SETTINGS, userId, updatedAt: 0 };
+    const merged = settings ? { ...DEFAULT_SETTINGS, ...settings } : { ...DEFAULT_SETTINGS, userId, updatedAt: 0 };
+    return {
+      ...merged,
+      defaultBotMood: supportedBotMood(merged.defaultBotMood),
+    };
   },
 });
 
@@ -94,7 +102,7 @@ export const save = mutation({
         args.defaultStartingTricksPerHand,
         args.defaultTricksPerHand,
       ),
-      defaultBotMood: args.defaultBotMood,
+      defaultBotMood: supportedBotMood(args.defaultBotMood),
       updatedAt: Date.now(),
     };
     if (existing) {

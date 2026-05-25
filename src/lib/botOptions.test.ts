@@ -6,31 +6,41 @@ import {
 } from "./botOptions";
 
 describe("bot mood frontend options", () => {
-  it("hides GPT and Gemini controls in production", () => {
+  it("only exposes the two supported champion choices", () => {
     const moods = getBotMoodOptions({ nodeEnv: "production" }).map((option) => option.id);
 
-    expect(moods).toEqual(["cautious", "mixed", "aggressive", "champion", "champion_full"]);
+    expect(moods).toEqual(["champion", "champion_full"]);
     expect(shouldShowAiBotMoodControls({ nodeEnv: "production" })).toBe(false);
   });
 
-  it("keeps AI controls available outside production", () => {
+  it("keeps removed bot controls hidden outside production too", () => {
     const moods = getBotMoodOptions({ nodeEnv: "development" }).map((option) => option.id);
 
-    expect(moods).toContain("gpt");
-    expect(moods).toContain("gemini");
+    expect(moods).not.toContain("cautious");
+    expect(moods).not.toContain("mixed");
+    expect(moods).not.toContain("aggressive");
+    expect(moods).not.toContain("gpt");
+    expect(moods).not.toContain("gemini");
   });
 
-  it("falls back old AI selections to mixed in production", () => {
-    expect(botMoodForFrontend("gpt", { nodeEnv: "production" })).toBe("mixed");
-    expect(botMoodForFrontend("gemini", { nodeEnv: "production" })).toBe("mixed");
+  it("falls back old selections to Champion", () => {
+    expect(botMoodForFrontend("cautious", { nodeEnv: "production" })).toBe("champion");
+    expect(botMoodForFrontend("mixed", { nodeEnv: "production" })).toBe("champion");
+    expect(botMoodForFrontend("aggressive", { nodeEnv: "production" })).toBe("champion");
+    expect(botMoodForFrontend("gpt", { nodeEnv: "production" })).toBe("champion");
+    expect(botMoodForFrontend("gemini", { nodeEnv: "production" })).toBe("champion");
     expect(botMoodForFrontend("champion", { nodeEnv: "production" })).toBe("champion");
     expect(botMoodForFrontend("champion_full", { nodeEnv: "production" })).toBe("champion_full");
   });
 
-  it("can temporarily re-enable AI controls with an explicit public flag", () => {
+  it("does not re-enable removed controls with the old public flag", () => {
     const env = { nodeEnv: "production", enableAiBotUi: "1" };
 
-    expect(shouldShowAiBotMoodControls(env)).toBe(true);
-    expect(botMoodForFrontend("gpt", env)).toBe("gpt");
+    expect(shouldShowAiBotMoodControls(env)).toBe(false);
+    expect(getBotMoodOptions(env).map((option) => option.id)).toEqual([
+      "champion",
+      "champion_full",
+    ]);
+    expect(botMoodForFrontend("gpt", env)).toBe("champion");
   });
 });

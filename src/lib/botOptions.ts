@@ -1,6 +1,8 @@
 import type { Personality } from "./bot";
 
-export type BotMoodOption = { id: Personality; label: string };
+export type ActiveBotMood = Extract<Personality, "champion" | "champion_full">;
+
+export type BotMoodOption = { id: ActiveBotMood; label: string };
 
 export type BotMoodEnvironment = {
   nodeEnv?: string;
@@ -8,13 +10,8 @@ export type BotMoodEnvironment = {
 };
 
 export const BOT_MOOD_OPTIONS: readonly BotMoodOption[] = [
-  { id: "cautious", label: "Cautious" },
-  { id: "mixed", label: "Mixed" },
-  { id: "aggressive", label: "Aggressive" },
   { id: "champion", label: "Champion" },
-  { id: "champion_full", label: "Champion Full Strength" },
-  { id: "gpt", label: "GPT" },
-  { id: "gemini", label: "Gemini" },
+  { id: "champion_full", label: "Full Strength" },
 ];
 
 export function isAiBotMood(mood: Personality): boolean {
@@ -22,16 +19,19 @@ export function isAiBotMood(mood: Personality): boolean {
 }
 
 export function shouldShowAiBotMoodControls(env: BotMoodEnvironment = {}): boolean {
-  const nodeEnv = env.nodeEnv ?? process.env.NODE_ENV;
-  const enableAiBotUi = env.enableAiBotUi ?? process.env.NEXT_PUBLIC_ENABLE_AI_BOT_UI;
-  return enableAiBotUi === "1" || nodeEnv !== "production";
+  void env;
+  return false;
 }
 
 export function getBotMoodOptions(env?: BotMoodEnvironment): BotMoodOption[] {
-  if (shouldShowAiBotMoodControls(env)) return [...BOT_MOOD_OPTIONS];
-  return BOT_MOOD_OPTIONS.filter((option) => !isAiBotMood(option.id));
+  void env;
+  return [...BOT_MOOD_OPTIONS];
 }
 
-export function botMoodForFrontend(mood: Personality, env?: BotMoodEnvironment): Personality {
-  return !shouldShowAiBotMoodControls(env) && isAiBotMood(mood) ? "mixed" : mood;
+export function botMoodForFrontend(
+  mood: unknown,
+  env?: BotMoodEnvironment,
+): ActiveBotMood {
+  void env;
+  return mood === "champion_full" ? "champion_full" : "champion";
 }

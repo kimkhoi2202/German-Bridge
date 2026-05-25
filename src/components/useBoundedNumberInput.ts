@@ -32,10 +32,9 @@ export function useBoundedNumberInput({ value, min, max, onChange }: Args) {
 
   return {
     value: isEditing ? draft : String(value),
-    onFocus(event: FocusEvent<HTMLInputElement>) {
+    onFocus() {
       setIsEditing(true);
       setDraft(String(value));
-      event.currentTarget.select();
     },
     onChange(event: ChangeEvent<HTMLInputElement>) {
       const digits = event.target.value.replace(/\D/g, "");
