@@ -6,6 +6,7 @@
 .playwright-mcp
 .pytest_cache
 .venv-anyscale
+.venv-modal
 node_modules
 
 ai-checkpoints
@@ -23,3 +24,6 @@ Generation Scripts
 *.bin
 *.safetensors
 *.log
+qa-*.png
+qa-*.md
+join-arrow-local.png

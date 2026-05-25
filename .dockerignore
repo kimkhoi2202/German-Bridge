@@ -5,6 +5,7 @@
 .playwright-mcp
 .pytest_cache
 .venv-anyscale
+.venv-modal
 node_modules
 coverage
 out

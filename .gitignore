@@ -26,4 +26,8 @@ wandb/
 __pycache__/
 .pytest_cache/
 .vercel
+.venv-modal/
 Project Assets/
+qa-*.png
+qa-*.md
+join-arrow-local.png
