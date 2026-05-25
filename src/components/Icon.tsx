@@ -129,6 +129,66 @@ const PATHS: Record<string, JSX.Element> = {
       />
     </>
   ),
+  leaderboard: (
+    <>
+      <path
+        fillRule="evenodd"
+        clipRule="evenodd"
+        d="M2 41L46 41V44L2 44L2 41Z"
+        fill="currentColor"
+        stroke="none"
+        data-color="color-2"
+      />
+      <path
+        fillRule="evenodd"
+        clipRule="evenodd"
+        d="M4 19H14V38H4V19Z"
+        fill="currentColor"
+        stroke="none"
+      />
+      <path
+        fillRule="evenodd"
+        clipRule="evenodd"
+        d="M19 4H29V38H19V4Z"
+        fill="currentColor"
+        stroke="none"
+      />
+      <path
+        fillRule="evenodd"
+        clipRule="evenodd"
+        d="M34 27H44V38H34V27Z"
+        fill="currentColor"
+        stroke="none"
+      />
+    </>
+  ),
+  score: (
+    <>
+      <path
+        fillRule="evenodd"
+        clipRule="evenodd"
+        d="M8 6.5C8 4.567 9.567 3 11.5 3H36.5C38.433 3 40 4.567 40 6.5V41.5C40 43.433 38.433 45 36.5 45H11.5C9.567 45 8 43.433 8 41.5V6.5ZM11 10H37V7C37 6.44772 36.5523 6 36 6H12C11.4477 6 11 6.44772 11 7V10ZM11 13V41C11 41.5523 11.4477 42 12 42H36C36.5523 42 37 41.5523 37 41V13H11Z"
+        fill="currentColor"
+        stroke="none"
+      />
+      <path
+        fillRule="evenodd"
+        clipRule="evenodd"
+        d="M15 19H33V22H15V19ZM15 27H33V30H15V27ZM15 35H24V38H15V35Z"
+        fill="currentColor"
+        stroke="none"
+        data-color="color-2"
+      />
+      <path
+        d="M29.5 34.5L31.25 36.25L35 32.5"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="3"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </>
+  ),
   cog: (
     <path
       fillRule="evenodd"
@@ -173,6 +233,8 @@ const VIEW_BOXES: Record<string, string> = {
   warning: "0 0 48 48",
   check: "0 0 48 48",
   history: "0 0 48 48",
+  leaderboard: "0 0 48 48",
+  score: "0 0 48 48",
   cog: "0 0 48 48",
   chevR: "0 0 48 48",
   cards: "0 0 48 48",

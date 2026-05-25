@@ -1,4 +1,5 @@
 import { v } from "convex/values";
+import { paginationOptsValidator } from "convex/server";
 import { internalMutation, query, type QueryCtx } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
 import {
@@ -11,6 +12,20 @@ import { requireUserId } from "./lib/users";
 import { getGameOrThrow, getParticipants } from "./lib/db";
 
 const PROVISIONAL_RD_THRESHOLD = 100;
+
+function fallbackUsername(value: string | undefined) {
+  return (
+    (value ?? "player")
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_]/g, "_")
+      .slice(0, 20) || "player"
+  );
+}
+
+function seedFromUserId(userId: Id<"users">) {
+  return Array.from(userId).reduce((acc, char) => (acc * 31 + char.charCodeAt(0)) % 1_000_000, 7);
+}
 
 function snapshotForUser(args: {
   rating: number;
@@ -68,6 +83,46 @@ export const forGame = query({
     return {
       isRanked: game.isRanked === true,
       ratingsBySeat: ratings,
+    };
+  },
+});
+
+export const leaderboard = query({
+  args: { paginationOpts: paginationOptsValidator },
+  handler: async (ctx, args) => {
+    const page = await ctx.db
+      .query("playerRatings")
+      .withIndex("by_pool_and_rating", (q) => q.eq("pool", RATING_POOL))
+      .order("desc")
+      .paginate(args.paginationOpts);
+
+    const rows = await Promise.all(
+      page.page.map(async (row, index) => {
+        const profile = await ctx.db
+          .query("profiles")
+          .withIndex("by_userId", (q) => q.eq("userId", row.userId))
+          .first();
+        const user = profile ? null : await ctx.db.get(row.userId);
+        const username = profile?.username ?? fallbackUsername(user?.email ?? user?.name);
+        const displayName = profile?.displayName ?? user?.name ?? username;
+        const ratingDeviation = row.ratingDeviation ?? DEFAULT_RD;
+        return {
+          rank: index + 1,
+          userId: row.userId,
+          displayName,
+          username,
+          avatarSeed: profile?.avatarSeed ?? seedFromUserId(row.userId),
+          rating: Math.round(row.rating ?? DEFAULT_RATING),
+          provisional: ratingDeviation > PROVISIONAL_RD_THRESHOLD,
+          rankedGamesPlayed: row.rankedGamesPlayed ?? 0,
+          lastUpdatedAt: row.lastUpdatedAt ?? row._creationTime,
+        };
+      }),
+    );
+
+    return {
+      ...page,
+      page: rows,
     };
   },
 });

@@ -4,7 +4,8 @@ import { mutation, query } from "./_generated/server";
 import type { MutationCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { MAX_DECKS, maxTricks } from "../src/lib/cards";
-import type { Personality } from "../src/lib/bot";
+import { isChampionPersonality, type Personality } from "../src/lib/bot";
+import type { GameState, Player } from "../src/lib/game";
 import {
   appendEvent,
   getGameOrThrow,
@@ -27,7 +28,9 @@ const moodValidator = v.union(
 );
 
 const INVITE_CODE_DIGITS = 3;
-const INVITE_CODE_SPACE = 10 ** INVITE_CODE_DIGITS;
+const INVITE_CODE_MIN = 1;
+const INVITE_CODE_MAX = 999;
+const REPLACEMENT_BOT_TURN_DELAY_MS = 650;
 
 function clampInt(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, Math.trunc(value)));
@@ -61,8 +64,10 @@ function hashToUint(input: string) {
   return hash >>> 0;
 }
 
-function codeFrom(input: string) {
-  return String(hashToUint(input) % INVITE_CODE_SPACE).padStart(INVITE_CODE_DIGITS, "0");
+function inviteCodeFrom(seed: string, salt: number) {
+  const space = INVITE_CODE_MAX - INVITE_CODE_MIN + 1;
+  const numericCode = ((hashToUint(seed) + salt) % space) + INVITE_CODE_MIN;
+  return String(numericCode).padStart(INVITE_CODE_DIGITS, "0");
 }
 
 function seededRng(seed: string) {
@@ -86,17 +91,91 @@ function shuffledSeatIndexes(playerCount: number, seed: string) {
   return seats;
 }
 
+function isJoinableRoom(game: Doc<"games">) {
+  return game.status === "setup" || game.status === "active";
+}
+
+async function joinableRoomForInviteCode(ctx: MutationCtx, inviteCode: string) {
+  const matches = await ctx.db
+    .query("games")
+    .withIndex("by_inviteCode", (q) => q.eq("inviteCode", inviteCode))
+    .collect();
+  return matches.find(isJoinableRoom) ?? null;
+}
+
 async function uniqueInviteCode(ctx: MutationCtx, seed: string) {
-  for (let salt = 0; salt < INVITE_CODE_SPACE; salt += 1) {
-    const code = codeFrom(`${seed}:${salt}`);
-    const existingSetupRoom = await ctx.db
-      .query("games")
-      .withIndex("by_inviteCode", (q) => q.eq("inviteCode", code))
-      .filter((q) => q.eq(q.field("status"), "setup"))
-      .first();
-    if (!existingSetupRoom) return code;
+  const capacity = INVITE_CODE_MAX - INVITE_CODE_MIN + 1;
+  const setupRooms = await ctx.db
+    .query("games")
+    .withIndex("by_status", (q) => q.eq("status", "setup"))
+    .collect();
+  const activeRooms = await ctx.db
+    .query("games")
+    .withIndex("by_status", (q) => q.eq("status", "active"))
+    .collect();
+  const usedCodes = new Set(
+    [...setupRooms, ...activeRooms]
+      .map((game) => game.inviteCode)
+      .filter((code) => /^\d{3}$/.test(code))
+      .filter((code) => {
+        const numericCode = Number(code);
+        return numericCode >= INVITE_CODE_MIN && numericCode <= INVITE_CODE_MAX;
+      }),
+  );
+  if (usedCodes.size >= capacity) {
+    throw new Error("All invite codes are in use. Try again after another room finishes.");
   }
-  throw new Error("Could not allocate invite code");
+
+  for (let salt = 0; salt < capacity; salt += 1) {
+    const code = inviteCodeFrom(seed, salt);
+    if (!usedCodes.has(code)) return code;
+  }
+  throw new Error("All invite codes are in use. Try again after another room finishes.");
+}
+
+function championPlayerForSeat(seatIdx: number): Player {
+  return {
+    id: `bot-${seatIdx}`,
+    name: botNameForSeat(seatIdx),
+    isHuman: false,
+    personality: "champion",
+  };
+}
+
+function humanPlayerForProfile(userId: Id<"users">, profile: Doc<"profiles">): Player {
+  return {
+    id: String(userId),
+    name: profile.displayName,
+    isHuman: true,
+    personality: "mixed",
+  };
+}
+
+function replaceStatePlayer(state: GameState, seatIdx: number, player: Player): GameState {
+  if (!state.players[seatIdx]) return state;
+  const players = [...state.players];
+  players[seatIdx] = player;
+  return { ...state, players };
+}
+
+function isSeatCurrentTurn(state: GameState, seatIdx: number) {
+  if (state.phase === "bidding") return state.bidTurn === seatIdx;
+  if (state.phase === "playing") return state.turnIdx === seatIdx && state.trickWinner == null;
+  return false;
+}
+
+async function deleteCurrentBotTurnLocks(
+  ctx: MutationCtx,
+  gameId: Id<"games">,
+  sequence: number,
+) {
+  const locks = await ctx.db
+    .query("botTurnLocks")
+    .withIndex("by_gameId_and_sequence", (q) => q.eq("gameId", gameId).eq("sequence", sequence))
+    .take(16);
+  for (const lock of locks) {
+    await ctx.db.delete(lock._id);
+  }
 }
 
 async function joinSetupGame(
@@ -133,6 +212,65 @@ async function joinSetupGame(
     payload: { name: profile.displayName },
   });
   return { gameId: game._id, inviteCode: game.inviteCode, seatIdx };
+}
+
+async function rejoinActiveReplacementGame(
+  ctx: MutationCtx,
+  game: Doc<"games">,
+  userId: Id<"users">,
+  profile: Doc<"profiles">,
+) {
+  const existing = await getParticipantForUser(ctx, game._id, userId);
+  if (existing) return { gameId: game._id, inviteCode: game.inviteCode, seatIdx: existing.seatIdx };
+  if (game.status !== "active") throw new Error("Room has already started");
+
+  const participants = await getParticipants(ctx, game._id);
+  const replacement = participants.find(
+    (participant) =>
+      participant.kind === "bot" &&
+      isChampionPersonality(participant.personality) &&
+      participant.replacedUserId === userId,
+  );
+  if (!replacement) throw new Error("Room has already started");
+
+  const stateDoc = await getStateDoc(ctx, game._id);
+  if (!stateDoc) throw new Error("Game has not started");
+  const now = Date.now();
+  const state = replaceStatePlayer(
+    stateDoc.state as GameState,
+    replacement.seatIdx,
+    humanPlayerForProfile(userId, profile),
+  );
+
+  await ctx.db.delete(replacement._id);
+  await ctx.db.insert("gameParticipants", {
+    gameId: game._id,
+    seatIdx: replacement.seatIdx,
+    kind: "human",
+    userId,
+    username: profile.username,
+    name: profile.displayName,
+    personality: "mixed",
+    joinedAt: now,
+  });
+  await writeGameState(ctx, game._id, state);
+  await deleteCurrentBotTurnLocks(ctx, game._id, game.sequence);
+  await appendEvent(ctx, game, {
+    type: "seat_reclaimed",
+    actorUserId: userId,
+    seatIdx: replacement.seatIdx,
+    payload: {
+      name: profile.displayName,
+      replacedBotName: replacement.name,
+    },
+  });
+
+  return {
+    gameId: game._id,
+    inviteCode: game.inviteCode,
+    seatIdx: replacement.seatIdx,
+    reclaimed: true,
+  };
 }
 
 export const create = mutation({
@@ -185,12 +323,9 @@ export const joinByCode = mutation({
   handler: async (ctx, args) => {
     const userId = await requireUserId(ctx);
     const profile = await ensureProfile(ctx, userId);
-    const inviteCode = args.inviteCode.trim().toUpperCase();
-    const game = await ctx.db
-      .query("games")
-      .withIndex("by_inviteCode", (q) => q.eq("inviteCode", inviteCode))
-      .filter((q) => q.eq(q.field("status"), "setup"))
-      .first();
+    const inviteCode = args.inviteCode.trim();
+    if (!/^\d{3}$/.test(inviteCode)) throw new Error("Enter a 3-digit invite code");
+    const game = await joinableRoomForInviteCode(ctx, inviteCode);
     if (!game) {
       const matchingRoom = await ctx.db
         .query("games")
@@ -198,6 +333,9 @@ export const joinByCode = mutation({
         .first();
       if (matchingRoom) throw new Error("Room has already started");
       throw new Error("Room not found");
+    }
+    if (game.status === "active") {
+      return await rejoinActiveReplacementGame(ctx, game, userId, profile);
     }
     return await joinSetupGame(ctx, game, userId, profile);
   },
@@ -209,6 +347,9 @@ export const joinByGameId = mutation({
     const userId = await requireUserId(ctx);
     const profile = await ensureProfile(ctx, userId);
     const game = await getGameOrThrow(ctx, args.gameId);
+    if (game.status === "active") {
+      return await rejoinActiveReplacementGame(ctx, game, userId, profile);
+    }
     return await joinSetupGame(ctx, game, userId, profile);
   },
 });
@@ -221,6 +362,15 @@ export const joinStatus = query({
     const participant = await getParticipantForUser(ctx, game._id, userId);
     const participants = await getParticipants(ctx, game._id);
     const occupied = new Set(participants.map((p) => p.seatIdx));
+    const reclaimSeatIdx =
+      participant == null && game.status === "active"
+        ? participants.find(
+            (p) =>
+              p.kind === "bot" &&
+              isChampionPersonality(p.personality) &&
+              p.replacedUserId === userId,
+          )?.seatIdx ?? null
+        : null;
     const openSeatIdx =
       game.status === "setup"
         ? Array.from({ length: game.playerCount }, (_, index) => index).find(
@@ -234,6 +384,7 @@ export const joinStatus = query({
       status: game.status,
       playerCount: game.playerCount,
       participantSeatIdx: participant?.seatIdx ?? null,
+      reclaimSeatIdx,
       viewerIsHost: game.creatorUserId === userId,
       openSeatIdx,
       participantCount: participants.length,
@@ -398,6 +549,66 @@ export const end = mutation({
     const participant = await getParticipantForUser(ctx, game._id, userId);
     if (!participant) throw new Error("You are not in this game");
     if (game.status === "completed" || game.status === "abandoned") return { gameId: game._id };
+
+    const participants = await getParticipants(ctx, game._id);
+    const remainingHumans = participants.filter(
+      (p): p is typeof p & { userId: Id<"users"> } =>
+        p.kind === "human" && p.userId !== undefined && p.userId !== userId,
+    );
+    const stateDoc = game.status === "active" ? await getStateDoc(ctx, game._id) : null;
+    if (
+      game.status === "active" &&
+      participant.kind === "human" &&
+      participant.userId === userId &&
+      remainingHumans.length > 0 &&
+      stateDoc
+    ) {
+      const now = Date.now();
+      const replacement = championPlayerForSeat(participant.seatIdx);
+      const state = replaceStatePlayer(stateDoc.state as GameState, participant.seatIdx, replacement);
+      const nextHostUserId =
+        game.creatorUserId === userId ? remainingHumans[0]!.userId : game.creatorUserId;
+
+      await ctx.db.delete(participant._id);
+      await ctx.db.insert("gameParticipants", {
+        gameId: game._id,
+        seatIdx: participant.seatIdx,
+        kind: "bot",
+        name: replacement.name,
+        personality: "champion",
+        joinedAt: now,
+        replacedUserId: userId,
+        ...(participant.username !== undefined ? { replacedUsername: participant.username } : {}),
+        replacedName: participant.name,
+        replacedAt: now,
+      });
+      await writeGameState(ctx, game._id, state);
+      await deleteCurrentBotTurnLocks(ctx, game._id, game.sequence);
+      const sequence = await appendEvent(ctx, game, {
+        type: "human_replaced_by_champion",
+        actorUserId: userId,
+        seatIdx: participant.seatIdx,
+        payload: {
+          name: participant.name,
+          replacementName: replacement.name,
+          rankedDowngraded: game.isRanked === true,
+          hostTransferred: nextHostUserId !== game.creatorUserId,
+        },
+        patch: {
+          isRanked: false,
+          creatorUserId: nextHostUserId,
+        },
+      });
+      if (isSeatCurrentTurn(state, participant.seatIdx)) {
+        await ctx.scheduler.runAfter(REPLACEMENT_BOT_TURN_DELAY_MS, internal.games.botTurn, {
+          gameId: game._id,
+          expectedSequence: sequence,
+          attempt: 1,
+        });
+      }
+      return { gameId: game._id, replacedByBot: true, seatIdx: participant.seatIdx };
+    }
+
     await appendEvent(ctx, game, {
       type: "game_abandoned",
       actorUserId: userId,
@@ -422,5 +633,46 @@ export const listMine = query({
     return games
       .flatMap((game) => (game ? [game] : []))
       .filter((game) => game.status === "setup" || game.status === "active");
+  },
+});
+
+export const activeMine = query({
+  args: {},
+  handler: async (ctx) => {
+    const userId = await requireUserId(ctx);
+    const rows = await ctx.db
+      .query("gameParticipants")
+      .withIndex("by_userId", (q) => q.eq("userId", userId))
+      .order("desc")
+      .take(25);
+
+    let latest:
+      | {
+          _id: Id<"games">;
+          status: "active";
+          createdAt: number;
+          updatedAt: number;
+          startedAt?: number;
+        }
+      | null = null;
+
+    for (const row of rows) {
+      const game = await ctx.db.get(row.gameId);
+      if (!game || game.status !== "active") continue;
+      const summary = {
+        _id: game._id,
+        status: game.status,
+        createdAt: game.createdAt,
+        updatedAt: game.updatedAt,
+        ...(game.startedAt !== undefined ? { startedAt: game.startedAt } : {}),
+      };
+      const summaryTime = summary.startedAt ?? summary.updatedAt ?? summary.createdAt;
+      const latestTime = latest
+        ? latest.startedAt ?? latest.updatedAt ?? latest.createdAt
+        : -Infinity;
+      if (!latest || summaryTime > latestTime) latest = summary;
+    }
+
+    return latest;
   },
 });

@@ -16,6 +16,7 @@ import type * as lib_db from "../lib/db.js";
 import type * as lib_gameEngine from "../lib/gameEngine.js";
 import type * as lib_ratings from "../lib/ratings.js";
 import type * as lib_users from "../lib/users.js";
+import type * as physicalScores from "../physicalScores.js";
 import type * as profiles from "../profiles.js";
 import type * as ratings from "../ratings.js";
 import type * as rooms from "../rooms.js";
@@ -37,6 +38,7 @@ declare const fullApi: ApiFromModules<{
   "lib/gameEngine": typeof lib_gameEngine;
   "lib/ratings": typeof lib_ratings;
   "lib/users": typeof lib_users;
+  physicalScores: typeof physicalScores;
   profiles: typeof profiles;
   ratings: typeof ratings;
   rooms: typeof rooms;

@@ -11,44 +11,51 @@ interface Route {
   href: string;
   label: string;
   icon: string;
-  id: "lobby" | "play" | "history" | "settings";
+  id: "lobby" | "play" | "leaderboard" | "history" | "scorekeeper" | "settings";
   badge?: string;
 }
 
 const ROUTES: Route[] = [
   { href: "/", label: "Lobby", icon: "home", id: "lobby" },
   { href: "/play", label: "Play", icon: "cards", id: "play" },
+  { href: "/leaderboard", label: "Leaderboard", icon: "leaderboard", id: "leaderboard" },
+  { href: "/scorekeeper", label: "Scores", icon: "score", id: "scorekeeper" },
   { href: "/history", label: "History", icon: "history", id: "history" },
   { href: "/settings", label: "Settings", icon: "cog", id: "settings" },
 ];
 
-const NAV_PREFETCH_HREFS = ROUTES.map((route) => route.href);
 const QUERY_PREWARM_MS = 60_000;
 type IdleWindow = Window & typeof globalThis & {
   requestIdleCallback?: Window["requestIdleCallback"];
   cancelIdleCallback?: Window["cancelIdleCallback"];
 };
 
+function isLobbyPath(pathname: string | null) {
+  return pathname === "/" || pathname === "/beta";
+}
+
 export function BottomNav() {
   const pathname = usePathname();
   const router = useRouter();
   const convex = useConvex();
   const { isAuthenticated } = useConvexAuth();
-  const rooms = useQuery(api.rooms.listMine, isAuthenticated ? {} : "skip");
-  const activeGame = (rooms ?? [])
-    .filter((room) => room.status === "active")
-    .sort(
-      (a, b) =>
-        (b.startedAt ?? b.updatedAt ?? b.createdAt) -
-        (a.startedAt ?? a.updatedAt ?? a.createdAt),
-    )[0];
-  const liveGameHref = activeGame ? `/play/${activeGame._id}` : "/play";
+  const isLiveGamePath = pathname?.startsWith("/play/") === true;
+  const activeGame = useQuery(
+    api.rooms.activeMine,
+    isAuthenticated && !isLiveGamePath ? {} : "skip",
+  );
+  const liveGameHref = activeGame
+    ? `/play/${activeGame._id}`
+    : isLiveGamePath && pathname
+      ? pathname
+      : "/play";
+  const hasLiveGame = Boolean(activeGame) || isLiveGamePath;
   const [tooltipWarm, setTooltipWarm] = useState(false);
   const warmTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const activeRoute =
     ROUTES.find((r) =>
-      r.href === "/" ? pathname === "/" : pathname?.startsWith(r.href),
+      r.href === "/" ? isLobbyPath(pathname) : pathname?.startsWith(r.href),
     ) ?? ROUTES[0];
 
   useEffect(() => {
@@ -61,9 +68,6 @@ export function BottomNav() {
     if (!isAuthenticated) return;
 
     const warmNav = () => {
-      for (const href of NAV_PREFETCH_HREFS) router.prefetch(href);
-      if (liveGameHref !== "/play") router.prefetch(liveGameHref);
-
       convex.prewarmQuery({
         query: api.profiles.me,
         args: {},
@@ -71,11 +75,6 @@ export function BottomNav() {
       });
       convex.prewarmQuery({
         query: api.stats.mine,
-        args: {},
-        extendSubscriptionFor: QUERY_PREWARM_MS,
-      });
-      convex.prewarmQuery({
-        query: api.games.history,
         args: {},
         extendSubscriptionFor: QUERY_PREWARM_MS,
       });
@@ -92,7 +91,7 @@ export function BottomNav() {
 
     const timeout = window.setTimeout(warmNav, 250);
     return () => window.clearTimeout(timeout);
-  }, [convex, isAuthenticated, liveGameHref, router]);
+  }, [convex, isAuthenticated]);
 
   if (!isAuthenticated || pathname?.startsWith("/sign-in")) return null;
 
@@ -123,8 +122,8 @@ export function BottomNav() {
         {ROUTES.map((r) => {
           const href = r.id === "play" ? liveGameHref : r.href;
           const active =
-            r.href === "/" ? pathname === "/" : pathname?.startsWith(r.href);
-          const badge = r.id === "play" && activeGame ? "Live" : undefined;
+            r.href === "/" ? isLobbyPath(pathname) : pathname?.startsWith(r.href);
+          const badge = r.id === "play" && hasLiveGame ? "Live" : undefined;
           const label = badge && active ? "Live" : r.label;
           const ariaLabel = badge ? `${r.label}, live match` : r.label;
           const tooltipLabel = badge ? `${r.label} · Live` : r.label;
@@ -153,7 +152,7 @@ export function BottomNav() {
               <span className="bn-icon" data-icon={r.icon}>
                 <Icon
                   name={r.icon}
-                  size={r.icon === "cards" ? 19 : 18}
+                  size={r.icon === "cards" || r.icon === "leaderboard" ? 19 : 18}
                   strokeWidth={r.icon === "cards" ? 1.75 : 1.65}
                 />
               </span>
