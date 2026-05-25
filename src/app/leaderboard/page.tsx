@@ -31,6 +31,7 @@ function LeaderboardContent() {
   const canLoadMore = status === "CanLoadMore";
   const isLoadingMore = status === "LoadingMore";
   const topPlayers = results.slice(0, 3);
+  const remainingPlayers = results.slice(3);
 
   return (
     <div className="gb-lobby gb-history-page gb-leaderboard-page">
@@ -72,11 +73,13 @@ function LeaderboardContent() {
               ))}
             </section>
 
-            <section className="gb-leaderboard-table" aria-label="All ranked players">
-              {results.map((player, index) => (
-                <PlayerRow key={player.userId} player={player} rank={index + 1} />
-              ))}
-            </section>
+            {remainingPlayers.length > 0 && (
+              <section className="gb-leaderboard-table" aria-label="Ranked players from fourth place">
+                {remainingPlayers.map((player, index) => (
+                  <PlayerRow key={player.userId} player={player} rank={index + 4} />
+                ))}
+              </section>
+            )}
 
             {canLoadMore || isLoadingMore ? (
               <div className="gb-leaderboard-more">
