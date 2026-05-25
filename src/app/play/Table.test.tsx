@@ -196,6 +196,28 @@ describe("seatPos", () => {
     expect(container.querySelector(".gb-center-meta")).not.toBeInTheDocument();
   });
 
+  it("shows the AI bid recommendation below the bidding controls", () => {
+    const { container } = render(
+      <TableView
+        state={tableState({ phase: "bidding", bids: [null, 0, 0], bidTurn: 0 })}
+        aiRecommendation={{
+          status: "ready",
+          phase: "bidding",
+          bid: 1,
+          title: "Bid 1",
+          summary: "Full-depth 2/2.",
+          confidence: "High confidence",
+          topActions: ["Bid 1 +12.0"],
+        }}
+      />,
+    );
+
+    const bidStack = container.querySelector(".gb-bid-stack");
+    expect(bidStack?.querySelector(".gb-ai-bid-recommendation")).toHaveTextContent(/AI bid\s*1/);
+    expect(container.querySelector(".gb-ai-debug-panel")).toHaveTextContent("Bid 1");
+    expect(container.querySelector(".gb-ai-debug-panel")).toHaveTextContent("High confidence");
+  });
+
   it("labels player chips as bids until card play starts", () => {
     const { container, rerender } = render(
       <TableView state={tableState({ phase: "bidding", bids: [2, 1, 0], won: [0, 0, 0] })} />,
@@ -378,6 +400,27 @@ describe("seatPos", () => {
     fireEvent.click(card);
 
     expect(handlePlay).toHaveBeenCalledWith(aceSpades);
+  });
+
+  it("marks every equivalent AI-recommended card in the human hand", () => {
+    const { container } = render(
+      <TableView
+        state={tableState({ hands: [[kingHearts, aceSpades]], turnIdx: 0 })}
+        aiRecommendation={{
+          status: "ready",
+          phase: "playing",
+          cardKeys: [kingHearts.key, aceSpades.key],
+          title: "Equivalent plays: K Hearts / A Spades",
+          summary: "Full-depth 1/1.",
+          confidence: "High confidence",
+          topActions: ["K Hearts +4.0", "A Spades +4.0"],
+        }}
+      />,
+    );
+
+    expect(container.querySelectorAll(".gb-hero-card.ai-recommended")).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "Play K of Hearts" })).toHaveClass("ai-recommended");
+    expect(screen.getByRole("button", { name: "Play A of Spades" })).toHaveClass("ai-recommended");
   });
 
   it("does not play a legal card from desktop right-click when it is your turn", () => {

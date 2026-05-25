@@ -1,13 +1,14 @@
 "use client";
 
-import { useMutation, useQuery } from "convex/react";
+import { useAction, useMutation, useQuery } from "convex/react";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { AuthGate } from "@/components/AuthGate";
 import { botMoodForFrontend, getBotMoodOptions, type ActiveBotMood } from "@/lib/botOptions";
-import type { Card } from "@/lib/cards";
+import { SUIT_NAME, type Card } from "@/lib/cards";
+import type { BotActionTrace, BotDecisionTrace } from "@/lib/bot";
 import { playCard as applyLocalPlayCard, type GameState } from "@/lib/game";
 import { Avatar } from "@/components/Avatar";
 import { Button } from "@/components/base/buttons/button";
@@ -24,6 +25,7 @@ import {
   canQueuePreMoveIntent,
   canSendPlayCardIntent,
 } from "./playCardIntent";
+import type { AiDebugRecommendation, AiRecommendationPhase } from "../aiRecommendation";
 
 const MOODS = getBotMoodOptions();
 
@@ -37,6 +39,205 @@ function optimisticHumanPlayState(state: GameState | null | undefined, card: Car
   } catch {
     return null;
   }
+}
+
+type RecommendationTelemetry = {
+  elapsedMs?: number;
+  maxDepthTried?: number;
+  targetDepth?: number;
+  completedFullDepth?: boolean;
+  confidenceMargin?: number;
+  stopReason?: string;
+};
+
+type HumanRecommendationResult =
+  | {
+      status: "ready";
+      sequence: number;
+      phase: "bidding";
+      decision: {
+        kind: "bid";
+        bid: number;
+        trace: BotDecisionTrace;
+        telemetry: RecommendationTelemetry | null;
+      };
+    }
+  | {
+      status: "ready";
+      sequence: number;
+      phase: "playing";
+      decision: {
+        kind: "card";
+        cardKey: string;
+        equivalentCardKeys: string[];
+        trace: BotDecisionTrace;
+        telemetry: RecommendationTelemetry | null;
+      };
+    }
+  | {
+      status: "error" | "not_active" | "not_your_turn";
+      reason: string;
+      sequence?: number;
+      phase?: AiRecommendationPhase;
+    };
+
+function useDesktopAiRecommendations() {
+  const [enabled, setEnabled] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+
+    const query = window.matchMedia("(min-width: 981px) and (hover: hover) and (pointer: fine)");
+    const update = () => setEnabled(query.matches);
+    update();
+
+    if (typeof query.addEventListener === "function") {
+      query.addEventListener("change", update);
+      return () => query.removeEventListener("change", update);
+    }
+
+    query.addListener(update);
+    return () => query.removeListener(update);
+  }, []);
+
+  return enabled;
+}
+
+function activeHumanRecommendationPhase(
+  state: GameState | null | undefined,
+  pendingBid: boolean,
+  pendingPlayCardKey: string | null,
+): AiRecommendationPhase | null {
+  if (!state || state.players[0]?.isHuman !== true) return null;
+  if (state.phase === "bidding" && state.bidTurn === 0 && !pendingBid) return "bidding";
+  if (
+    state.phase === "playing" &&
+    state.turnIdx === 0 &&
+    state.trickWinner == null &&
+    pendingPlayCardKey == null
+  ) {
+    return "playing";
+  }
+  return null;
+}
+
+function rankLabel(card: Card) {
+  return card.r === "T" ? "10" : card.r;
+}
+
+function cardName(card: Card) {
+  return `${rankLabel(card)} ${SUIT_NAME[card.s]}`;
+}
+
+function cardLabelFromKey(state: GameState, cardKey: string) {
+  const card = state.hands[0]?.find((candidate) => candidate.key === cardKey);
+  return card ? cardName(card) : cardKey;
+}
+
+function compactCardList(state: GameState, cardKeys: readonly string[]) {
+  const labels = cardKeys.map((key) => cardLabelFromKey(state, key));
+  if (labels.length <= 2) return labels.join(" / ");
+  return `${labels.slice(0, 2).join(" / ")} +${labels.length - 2}`;
+}
+
+function finiteScore(value: unknown) {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function scoreText(score: unknown) {
+  const value = finiteScore(score);
+  if (value == null) return "";
+  return ` ${value >= 0 ? "+" : ""}${value.toFixed(1)}`;
+}
+
+function traceActionLabel(action: BotActionTrace) {
+  return `${action.label}${scoreText(action.score)}`;
+}
+
+function topActionLabels(trace: BotDecisionTrace) {
+  const actions = trace.topActions.length > 0 ? trace.topActions : trace.legalActions;
+  return actions.slice(0, 3).map(traceActionLabel);
+}
+
+function marginFromTrace(trace: BotDecisionTrace) {
+  const scores = trace.legalActions
+    .map((action) => finiteScore(action.score))
+    .filter((score): score is number => score != null)
+    .sort((a, b) => b - a);
+  if (scores.length < 2) return Number.POSITIVE_INFINITY;
+  return scores[0] - scores[1];
+}
+
+function confidenceText(
+  phase: AiRecommendationPhase,
+  trace: BotDecisionTrace,
+  telemetry: RecommendationTelemetry | null,
+) {
+  const margin = finiteScore(telemetry?.confidenceMargin) ?? marginFromTrace(trace);
+  if (!Number.isFinite(margin)) return "Forced move";
+
+  const highThreshold = phase === "bidding" ? 10 : 4.5;
+  const level = margin >= highThreshold ? "High" : margin >= highThreshold / 3 ? "Medium" : "Low";
+  const elapsed =
+    typeof telemetry?.elapsedMs === "number" && Number.isFinite(telemetry.elapsedMs)
+      ? ` · ${(telemetry.elapsedMs / 1000).toFixed(1)}s`
+      : "";
+  return `${level} confidence · margin ${margin >= 0 ? "+" : ""}${margin.toFixed(1)}${elapsed}`;
+}
+
+function summaryText(telemetry: RecommendationTelemetry | null) {
+  const maxDepth = finiteScore(telemetry?.maxDepthTried);
+  const targetDepth = finiteScore(telemetry?.targetDepth);
+  const depth =
+    maxDepth != null && targetDepth != null
+      ? telemetry?.completedFullDepth
+        ? `Full-depth ${maxDepth}/${targetDepth}`
+        : `Depth ${maxDepth}/${targetDepth}`
+      : "Full-depth search";
+  const stopReason = telemetry?.stopReason ? `; ${telemetry.stopReason}` : "";
+  return `${depth}${stopReason}.`;
+}
+
+function recommendationFromResult(
+  result: HumanRecommendationResult,
+  state: GameState,
+  sequence: number,
+): AiDebugRecommendation | null {
+  if (result.sequence != null && result.sequence !== sequence) return null;
+  if (result.status !== "ready") {
+    if (result.status === "not_active" || result.status === "not_your_turn") return null;
+    return {
+      status: "error",
+      phase: result.phase,
+      message: result.reason || "Champion worker did not return a recommendation.",
+    };
+  }
+
+  if (result.phase === "bidding") {
+    return {
+      status: "ready",
+      phase: "bidding",
+      bid: result.decision.bid,
+      title: `Bid ${result.decision.bid}`,
+      summary: summaryText(result.decision.telemetry),
+      confidence: confidenceText("bidding", result.decision.trace, result.decision.telemetry),
+      topActions: topActionLabels(result.decision.trace),
+    };
+  }
+
+  const cardKeys = result.decision.equivalentCardKeys.length > 0
+    ? result.decision.equivalentCardKeys
+    : [result.decision.cardKey];
+  const label = compactCardList(state, cardKeys);
+  return {
+    status: "ready",
+    phase: "playing",
+    cardKeys,
+    title: cardKeys.length > 1 ? `Equivalent plays: ${label}` : `Play ${label}`,
+    summary: summaryText(result.decision.telemetry),
+    confidence: confidenceText("playing", result.decision.trace, result.decision.telemetry),
+    topActions: topActionLabels(result.decision.trace),
+  };
 }
 
 export default function LiveGamePage() {
@@ -60,6 +261,7 @@ function LiveGameContent() {
   const claimSeat = useMutation(api.rooms.claimSeat);
   const randomizeSeats = useMutation(api.rooms.randomizeSeats);
   const endRoom = useMutation(api.rooms.end);
+  const recommendHumanTurn = useAction(api.games.recommendHumanTurn);
   const placeBid = useMutation(api.games.placeBid);
   const playCard = useMutation(api.games.playCard);
   const advanceRound = useMutation(api.games.advanceRound);
@@ -74,12 +276,14 @@ function LiveGameContent() {
   const [pendingPlayCardKey, setPendingPlayCardKey] = useState<string | null>(null);
   const [optimisticState, setOptimisticState] = useState<GameState | null>(null);
   const [preMoveCardKey, setPreMoveCardKey] = useState<string | null>(null);
+  const [aiRecommendation, setAiRecommendation] = useState<AiDebugRecommendation | null>(null);
   const pendingBidSequenceRef = useRef<number | null>(null);
   const pendingAdvanceSequenceRef = useRef<number | null>(null);
   const pendingPlayRef = useRef(false);
   const pendingPlaySequenceRef = useRef<number | null>(null);
   const autoTurnNudgeRef = useRef<string | null>(null);
   const autoJoinRequestedRef = useRef(false);
+  const desktopAiRecommendations = useDesktopAiRecommendations();
   useGameViewportLock();
 
   useEffect(() => {
@@ -200,6 +404,65 @@ function LiveGameContent() {
     }
     return out;
   }, [ratings, data?.viewerSeatIdx, data?.game.playerCount]);
+  const recommendationPhase = activeHumanRecommendationPhase(
+    data?.state,
+    pendingBid,
+    pendingPlayCardKey,
+  );
+  const recommendationSequence = data?.game.sequence ?? null;
+  const recommendationState = data?.state ?? null;
+  const recommendationRequestKey =
+    recommendationPhase != null && recommendationSequence != null
+      ? `${gameId}:${recommendationSequence}:${recommendationPhase}`
+      : null;
+
+  useEffect(() => {
+    const stateAtRequest = recommendationState;
+    if (
+      !desktopAiRecommendations ||
+      !stateAtRequest ||
+      recommendationPhase == null ||
+      recommendationSequence == null ||
+      recommendationRequestKey == null
+    ) {
+      setAiRecommendation(null);
+      return;
+    }
+
+    let cancelled = false;
+    setAiRecommendation({ status: "thinking", phase: recommendationPhase });
+
+    void recommendHumanTurn({ gameId })
+      .then((result) => {
+        if (cancelled) return;
+        const next = recommendationFromResult(
+          result as HumanRecommendationResult,
+          stateAtRequest,
+          recommendationSequence,
+        );
+        setAiRecommendation(next);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setAiRecommendation({
+          status: "error",
+          phase: recommendationPhase,
+          message: err instanceof Error ? err.message : "Champion worker did not return a recommendation.",
+        });
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    desktopAiRecommendations,
+    gameId,
+    recommendHumanTurn,
+    recommendationPhase,
+    recommendationRequestKey,
+    recommendationSequence,
+    recommendationState,
+  ]);
 
   async function run(action: () => Promise<unknown>) {
     setError(null);
@@ -530,6 +793,7 @@ function LiveGameContent() {
         bidSubmitting={pendingBid}
         preMoveCardKey={preMoveCardKey}
         ratingsBySeat={tableRatingsBySeat}
+        aiRecommendation={aiRecommendation}
         onAbandon={() => run(async () => {
           await endRoom({ gameId });
           router.push("/");

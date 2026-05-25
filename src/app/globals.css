@@ -4402,6 +4402,11 @@ input:focus-visible {
   min-height: 44px;
 }
 
+.gb-ai-bid-recommendation,
+.gb-ai-debug-panel {
+  display: none;
+}
+
 @media (min-width: 981px) {
   .gb-bid-stack {
     top: clamp(260px, 42%, calc(100% - var(--hero-stack) - 92px));
@@ -4546,6 +4551,130 @@ input:focus-visible {
     padding: 0;
     overflow: hidden;
     clip: rect(0 0 0 0);
+  }
+}
+
+@media (min-width: 981px) and (hover: hover) and (pointer: fine) {
+  .gb-hero-card.ai-recommended .card {
+    box-shadow:
+      0 0 0 4px oklch(0.78 0.184 52 / 0.98),
+      0 0 0 8px oklch(0.52 0.140 45 / 0.34),
+      0 18px 32px oklch(0.12 0.060 48 / 0.38),
+      0 1px 0 oklch(0.99 0.016 72 / 0.78) inset;
+  }
+
+  .gb-ai-bid-recommendation {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 28px;
+    border: 1px solid oklch(0.76 0.140 52 / 0.34);
+    border-radius: 999px;
+    padding: 4px 11px 4px 12px;
+    background: oklch(0.11 0.038 56 / 0.72);
+    color: oklch(0.91 0.050 78);
+    font-size: 11px;
+    font-weight: 800;
+    line-height: 1;
+    text-transform: uppercase;
+    box-shadow:
+      0 10px 24px oklch(0.05 0.030 48 / 0.26),
+      0 1px 0 oklch(0.99 0.018 78 / 0.08) inset;
+    backdrop-filter: blur(12px);
+    pointer-events: none;
+  }
+
+  .gb-ai-bid-recommendation b {
+    min-width: 24px;
+    border-radius: 999px;
+    padding: 5px 8px;
+    background: oklch(0.72 0.168 52);
+    color: oklch(0.10 0.030 54);
+    text-align: center;
+  }
+
+  .gb-ai-bid-recommendation.is-muted {
+    border-color: var(--control-border);
+    background: oklch(0.06 0.014 160 / 0.64);
+    color: var(--text-muted);
+  }
+
+  .gb-ai-bid-recommendation.is-muted b {
+    background: var(--control-bg-hover);
+    color: var(--text-muted);
+  }
+
+  .gb-ai-debug-panel {
+    position: fixed;
+    right: 18px;
+    bottom: calc(var(--nav-h) + 18px);
+    z-index: calc(var(--z-overlay) + 2);
+    width: min(360px, calc(100vw - 36px));
+    display: grid;
+    gap: 8px;
+    border: 1px solid oklch(0.76 0.140 52 / 0.32);
+    border-radius: 16px;
+    padding: 14px;
+    background: oklch(0.07 0.020 160 / 0.82);
+    color: var(--text);
+    box-shadow:
+      0 18px 44px oklch(0.03 0.014 160 / 0.34),
+      0 1px 0 oklch(0.98 0.014 84 / 0.05) inset;
+    backdrop-filter: blur(18px);
+    pointer-events: none;
+  }
+
+  .gb-ai-debug-panel.is-error {
+    border-color: oklch(0.66 0.15 30 / 0.38);
+  }
+
+  .gb-ai-debug-kicker {
+    color: oklch(0.84 0.122 62);
+    font-size: 10px;
+    font-weight: 900;
+    letter-spacing: 0.08em;
+    line-height: 1;
+    text-transform: uppercase;
+  }
+
+  .gb-ai-debug-title {
+    color: var(--text);
+    font-size: 16px;
+    font-weight: 800;
+    line-height: 1.15;
+  }
+
+  .gb-ai-debug-summary {
+    color: var(--text-muted);
+    font-size: 13px;
+    line-height: 1.35;
+  }
+
+  .gb-ai-debug-confidence {
+    color: oklch(0.89 0.064 82);
+    font-size: 11px;
+    font-weight: 800;
+    line-height: 1.25;
+  }
+
+  .gb-ai-debug-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .gb-ai-debug-actions span {
+    max-width: 100%;
+    overflow: hidden;
+    border: 1px solid var(--control-border);
+    border-radius: 999px;
+    padding: 4px 8px;
+    background: var(--control-bg);
+    color: var(--text-subtle);
+    font-size: 10px;
+    font-weight: 700;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 }
 

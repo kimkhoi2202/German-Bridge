@@ -82,6 +82,7 @@ const DEFAULT_CHAMPION_WORKER_MAX_ATTEMPTS = 3;
 const DEFAULT_CHAMPION_WORKER_RETRY_DELAY_MS = 2_500;
 const DEFAULT_CHAMPION_WORKER_TIMEOUT_BUFFER_MS = 5_000;
 const BOT_TURN_LOCK_BUFFER_MS = 10_000;
+const RECOMMENDED_CARD_EQUIVALENCE_EPSILON = 0.35;
 
 const gptDecisionValidator = v.union(
   v.object({
@@ -127,6 +128,59 @@ type ChampionWorkerDecision =
       cardKey: string;
       trace: BotTurnTrace["decision"];
       telemetry?: unknown;
+    };
+
+type HumanRecommendationInput =
+  | {
+      status: "ready";
+      gameId: Id<"games">;
+      sequence: number;
+      seatIdx: number;
+      phase: "bidding" | "playing";
+      state: GameState;
+    }
+  | {
+      status: "not_active" | "not_your_turn";
+      reason: string;
+      sequence: number;
+    };
+
+type HumanRecommendationResult =
+  | {
+      status: "ready";
+      sequence: number;
+      seatIdx: number;
+      phase: "bidding";
+      decision: {
+        kind: "bid";
+        bid: number;
+        trace: BotTurnTrace["decision"];
+        telemetry: unknown | null;
+      };
+    }
+  | {
+      status: "ready";
+      sequence: number;
+      seatIdx: number;
+      phase: "playing";
+      decision: {
+        kind: "card";
+        cardKey: string;
+        equivalentCardKeys: string[];
+        trace: BotTurnTrace["decision"];
+        telemetry: unknown | null;
+      };
+    }
+  | {
+      status: "not_active" | "not_your_turn";
+      reason: string;
+      sequence: number;
+    }
+  | {
+      status: "error";
+      reason: string;
+      sequence: number;
+      phase: "bidding" | "playing";
     };
 
 function winnerSeat(scores: number[]) {
@@ -205,6 +259,32 @@ function championWorkerSearchProfile(state: GameState): ChampionWorkerSearchProf
   return championWorkerSearchProfileForPersonality(
     seatIdx == null ? null : state.players[seatIdx]?.personality,
   );
+}
+
+function stateForHumanChampionRecommendation(state: GameState, seatIdx: number): GameState {
+  return {
+    ...state,
+    players: state.players.map((player, index) =>
+      index === seatIdx
+        ? { ...player, personality: "champion_full" as const }
+        : player,
+    ),
+  };
+}
+
+function equivalentBestCardKeys(trace: BotTurnTrace["decision"], fallbackCardKey: string) {
+  const scored = trace.legalActions.flatMap((action) => {
+    if (action.kind !== "card" || typeof action.score !== "number") return [];
+    const cardKey = action.cardKey || action.card?.key;
+    return cardKey ? [{ cardKey, score: action.score }] : [];
+  });
+  if (scored.length === 0) return [fallbackCardKey];
+
+  const bestScore = Math.max(...scored.map((action) => action.score));
+  const equivalent = scored
+    .filter((action) => bestScore - action.score <= RECOMMENDED_CARD_EQUIVALENCE_EPSILON)
+    .map((action) => action.cardKey);
+  return equivalent.length > 0 ? Array.from(new Set(equivalent)) : [fallbackCardKey];
 }
 
 function canAutoAdvanceState(state: GameState) {
@@ -704,6 +784,130 @@ export const warmChampionWorker = action({
     } finally {
       clearTimeout(timeout);
     }
+  },
+});
+
+export const humanRecommendationInput = internalQuery({
+  args: { gameId: v.id("games") },
+  handler: async (ctx, args): Promise<HumanRecommendationInput> => {
+    const userId = await requireUserId(ctx);
+    const game = await getGameOrThrow(ctx, args.gameId);
+    const participant = await requireParticipant(ctx, game._id, userId);
+
+    if (game.status !== "active") {
+      return {
+        status: "not_active" as const,
+        reason: "Game is not active",
+        sequence: game.sequence,
+      };
+    }
+
+    const state = await getStateOrThrow(ctx, game._id);
+    const seatIdx = autoTurnSeatIdx(state);
+    const phase =
+      state.phase === "bidding" || (state.phase === "playing" && state.trickWinner == null)
+        ? state.phase
+        : null;
+
+    if (phase == null || seatIdx == null || seatIdx !== participant.seatIdx) {
+      return {
+        status: "not_your_turn" as const,
+        reason: "It is not your turn",
+        sequence: game.sequence,
+      };
+    }
+
+    return {
+      status: "ready" as const,
+      gameId: game._id,
+      sequence: game.sequence,
+      seatIdx,
+      phase,
+      state,
+    };
+  },
+});
+
+export const recommendHumanTurn = action({
+  args: { gameId: v.id("games") },
+  handler: async (ctx, args): Promise<HumanRecommendationResult> => {
+    const input: HumanRecommendationInput = await ctx.runQuery(internal.games.humanRecommendationInput, {
+      gameId: args.gameId,
+    });
+
+    if (input.status !== "ready") return input;
+
+    const recommendationState = stateForHumanChampionRecommendation(input.state, input.seatIdx);
+    let decision: ChampionWorkerDecision;
+    try {
+      decision = await requestChampionWorkerTurn({
+        gameId: input.gameId,
+        expectedSequence: input.sequence,
+        state: recommendationState,
+      });
+    } catch (error) {
+      return {
+        status: "error" as const,
+        reason: shortFailureReason(error),
+        sequence: input.sequence,
+        phase: input.phase,
+      };
+    }
+
+    if (input.phase === "bidding" && decision.kind === "bid") {
+      const bid = Math.trunc(decision.bid);
+      if (!legalBidValues(input.state, input.seatIdx).includes(bid)) {
+        return {
+          status: "error" as const,
+          reason: "Worker returned an illegal bid",
+          sequence: input.sequence,
+          phase: input.phase,
+        };
+      }
+      return {
+        status: "ready" as const,
+        sequence: input.sequence,
+        seatIdx: input.seatIdx,
+        phase: "bidding" as const,
+        decision: {
+          kind: "bid" as const,
+          bid,
+          trace: decision.trace,
+          telemetry: decision.telemetry ?? null,
+        },
+      };
+    }
+
+    if (input.phase === "playing" && decision.kind === "card") {
+      if (!legalCardKeys(input.state, input.seatIdx).includes(decision.cardKey)) {
+        return {
+          status: "error" as const,
+          reason: "Worker returned an illegal card",
+          sequence: input.sequence,
+          phase: input.phase,
+        };
+      }
+      return {
+        status: "ready" as const,
+        sequence: input.sequence,
+        seatIdx: input.seatIdx,
+        phase: "playing" as const,
+        decision: {
+          kind: "card" as const,
+          cardKey: decision.cardKey,
+          equivalentCardKeys: equivalentBestCardKeys(decision.trace, decision.cardKey),
+          trace: decision.trace,
+          telemetry: decision.telemetry ?? null,
+        },
+      };
+    }
+
+    return {
+      status: "error" as const,
+      reason: "Worker returned the wrong recommendation phase",
+      sequence: input.sequence,
+      phase: input.phase,
+    };
   },
 });
 

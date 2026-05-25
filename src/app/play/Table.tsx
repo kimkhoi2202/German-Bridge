@@ -29,6 +29,7 @@ import { formatCurrentHand } from "@/lib/matchLabels";
 import { easeOutQuart, exitTransition, stateTransition } from "@/lib/uiMotion";
 import { BiddingDial } from "./BiddingDial";
 import { humanSeatPos, seatDensity, seatPos } from "./tableLayout";
+import type { AiDebugRecommendation } from "./aiRecommendation";
 
 type RectSnapshot = {
   left: number;
@@ -247,6 +248,7 @@ export function TableView({
   bidSubmitting = false,
   preMoveCardKey = null,
   ratingsBySeat = null,
+  aiRecommendation = null,
 }: {
   state?: GameState | null;
   onPlay?: (card: Card) => void;
@@ -257,6 +259,7 @@ export function TableView({
   bidSubmitting?: boolean;
   preMoveCardKey?: string | null;
   ratingsBySeat?: Record<string, SeatRating> | null;
+  aiRecommendation?: AiDebugRecommendation | null;
 }) {
   const router = useRouter();
   const localState = useMatch((s) => s.state);
@@ -883,6 +886,14 @@ export function TableView({
                 : state.phase === "dealing"
                   ? "Dealing"
                   : "Table ready";
+  const aiRecommendedCardKeys =
+    aiRecommendation?.status === "ready" &&
+    aiRecommendation.phase === "playing" &&
+    state.phase === "playing" &&
+    state.turnIdx === 0 &&
+    state.trickWinner == null
+      ? new Set(aiRecommendation.cardKeys)
+      : new Set<string>();
 
   const openHistory = () => {
     setTableMenuOpen(false);
@@ -1175,6 +1186,7 @@ export function TableView({
                 isSubmitting={bidSubmitting}
               />
             </div>
+            <AiBidRecommendation recommendation={aiRecommendation} />
           </div>
         )}
 
@@ -1224,6 +1236,7 @@ export function TableView({
                   className={
                     "gb-hero-card" +
                     (isPlayable ? " playable" : "") +
+                    (aiRecommendedCardKeys.has(c.key) ? " ai-recommended" : "") +
                     (canPreMove ? " pre-move-selectable" : "") +
                     (isPreMove ? " pre-move" : "") +
                     (isYourTurn && !isLegal ? " unavailable" : "") +
@@ -1329,9 +1342,81 @@ export function TableView({
           />
         )}
       </AnimatePresence>
+      <AiDebugPanel recommendation={aiRecommendation} />
       <CardFlightLayer flights={flights} onComplete={completeFlight} onImpactStart={triggerImpactShake} />
       <TrickCollectLayer flights={collectFlights} onComplete={completeCollectFlight} />
     </div>
+  );
+}
+
+function AiBidRecommendation({ recommendation }: { recommendation: AiDebugRecommendation | null }) {
+  if (!recommendation || recommendation.phase !== "bidding") return null;
+
+  if (recommendation.status === "thinking") {
+    return (
+      <div className="gb-ai-bid-recommendation mono" aria-live="polite">
+        <span>AI bid</span>
+        <b>thinking</b>
+      </div>
+    );
+  }
+
+  if (recommendation.status === "error") {
+    return (
+      <div className="gb-ai-bid-recommendation is-muted mono" aria-live="polite">
+        <span>AI bid</span>
+        <b>unavailable</b>
+      </div>
+    );
+  }
+
+  return (
+    <div className="gb-ai-bid-recommendation mono" aria-live="polite">
+      <span>AI bid</span>
+      <b>{recommendation.bid}</b>
+    </div>
+  );
+}
+
+function AiDebugPanel({ recommendation }: { recommendation: AiDebugRecommendation | null }) {
+  if (!recommendation) return null;
+
+  if (recommendation.status === "thinking") {
+    return (
+      <aside className="gb-ai-debug-panel" aria-live="polite">
+        <div className="gb-ai-debug-kicker mono">Champion full strength</div>
+        <div className="gb-ai-debug-title">Thinking…</div>
+        <div className="gb-ai-debug-summary">Running full-depth search.</div>
+      </aside>
+    );
+  }
+
+  if (recommendation.status === "error") {
+    return (
+      <aside className="gb-ai-debug-panel is-error" aria-live="polite">
+        <div className="gb-ai-debug-kicker mono">Champion full strength</div>
+        <div className="gb-ai-debug-title">No recommendation</div>
+        <div className="gb-ai-debug-summary">{recommendation.message}</div>
+      </aside>
+    );
+  }
+
+  return (
+    <aside className="gb-ai-debug-panel" aria-live="polite">
+      <div className="gb-ai-debug-kicker mono">Champion full strength</div>
+      <div className="gb-ai-debug-title">{recommendation.title}</div>
+      <div className="gb-ai-debug-summary">{recommendation.summary}</div>
+      <div className="gb-ai-debug-confidence mono">{recommendation.confidence}</div>
+      {recommendation.topActions.length > 0 && (
+        <div className="gb-ai-debug-actions" aria-label="Top AI actions">
+          {recommendation.topActions.slice(0, 3).map((action) => (
+            <span key={action} className="mono">
+              {action}
+            </span>
+          ))}
+        </div>
+      )}
+    </aside>
   );
 }
 

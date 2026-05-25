@@ -616,6 +616,72 @@ describe("Convex backend game jobs", () => {
     }
   });
 
+  it("recommends a full-depth champion action for the active human without applying it", async () => {
+    vi.stubEnv("CHAMPION_BOT_WORKER_URL", "https://champion-worker.test/decide");
+    vi.stubEnv("CHAMPION_BOT_WORKER_SECRET", "test-worker-secret");
+    vi.stubEnv("CHAMPION_FULL_STRENGTH_THINK_MS", "1000");
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) =>
+      championWorkerResponseFromRequest(init)
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    try {
+      const t = convexTest({ schema, modules }) as TestHarness;
+      const player = await authedClient(t, "qa_human_recommendation");
+
+      const room = await player.mutation(api.rooms.create, {
+        playerCount: 4,
+        decks: 2,
+        tricksPerHand: 2,
+        botMood: "champion",
+      });
+      await player.mutation(api.rooms.start, { gameId: room.gameId, botMood: "champion" });
+
+      await t.run(async (ctx) => {
+        const stateDoc = await ctx.db
+          .query("gameStates")
+          .withIndex("by_gameId", (q) => q.eq("gameId", room.gameId))
+          .unique();
+        if (!stateDoc) throw new Error("Missing state");
+        const state = stateDoc.state as GameState;
+        await ctx.db.patch(stateDoc._id, {
+          state: {
+            ...state,
+            phase: "bidding",
+            bidTurn: 0,
+            bids: Array(state.players.length).fill(null),
+          },
+        });
+      });
+
+      const before = await player.query(api.games.watch, { gameId: room.gameId });
+      expect(before.state?.phase).toBe("bidding");
+      expect(before.state?.bidTurn).toBe(0);
+      expect(before.legalBids.length).toBeGreaterThan(0);
+
+      const result = await player.action(api.games.recommendHumanTurn, { gameId: room.gameId });
+
+      expect(result.status).toBe("ready");
+      if (result.status !== "ready") throw new Error("Expected a ready recommendation");
+      expect(result.phase).toBe("bidding");
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body ?? "{}")) as {
+        searchProfile?: string;
+        state?: GameState;
+      };
+      expect(body.searchProfile).toBe("full-depth");
+      expect(body.state?.players[0]?.isHuman).toBe(true);
+      expect(body.state?.players[0]?.personality).toBe("champion_full");
+
+      const after = await player.query(api.games.watch, { gameId: room.gameId });
+      expect(after.game.sequence).toBe(before.game.sequence);
+      expect(after.state?.bids[0]).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("auto-joins shared setup room links into the next open seat", async () => {
     const t = convexTest({ schema, modules }) as TestHarness;
     const host = await authedClient(t, "qa_link_host");
