@@ -1,5 +1,6 @@
 import { v } from "convex/values";
 import {
+  action,
   internalAction,
   internalMutation,
   internalQuery,
@@ -9,7 +10,7 @@ import {
 } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { placeBid as applyPlaceBid, playCard as applyPlayCard, settleTrick, type GameState } from "../src/lib/game";
-import { isChampionPersonality } from "../src/lib/bot";
+import { isChampionPersonality, type Personality } from "../src/lib/bot";
 import { createObservation } from "../src/lib/botObservation";
 import {
   DEFAULT_GEMINI_BRIDGE_BIDDING_THINKING_LEVEL,
@@ -73,7 +74,9 @@ const DEFAULT_GEMINI_BRIDGE_RETRY_DELAY_MS = 1800;
 const GEMINI_API_BASE_URL = "https://generativelanguage.googleapis.com/v1beta";
 const NON_LLM_BOT_TURN_DELAY_MS = 650;
 const STALE_AUTO_TURN_MS = 135_000;
-const AUTO_TURN_WATCHDOG_SCAN_LIMIT = 100;
+const AUTO_TURN_WATCHDOG_SCAN_LIMIT = 16;
+const CLIENT_AUTO_TURN_NUDGE_STALE_MS = 8_000;
+const PRESENCE_TOUCH_MIN_INTERVAL_MS = 60_000;
 const DEFAULT_CHAMPION_WORKER_THINK_MS = 30_000;
 const DEFAULT_CHAMPION_WORKER_MAX_ATTEMPTS = 3;
 const DEFAULT_CHAMPION_WORKER_RETRY_DELAY_MS = 2_500;
@@ -164,6 +167,12 @@ function championWorkerEndpoint() {
   return baseUrl.endsWith("/decide") ? baseUrl : `${baseUrl.replace(/\/+$/, "")}/decide`;
 }
 
+function championWorkerHealthEndpoint() {
+  const endpoint = championWorkerEndpoint();
+  if (!endpoint) return null;
+  return endpoint.replace(/\/decide$/, "/health");
+}
+
 function canUseLocalChampionFallback() {
   return (
     process.env.NODE_ENV === "test" ||
@@ -183,11 +192,19 @@ function isChampionBotTurn(state: GameState) {
   return seatIdx != null && isChampionPersonality(state.players[seatIdx]?.personality);
 }
 
-function championWorkerSearchProfile(state: GameState) {
+type ChampionWorkerSearchProfile = "balanced" | "full-depth";
+
+function championWorkerSearchProfileForPersonality(
+  personality: Personality | null | undefined,
+): ChampionWorkerSearchProfile {
+  return personality === "champion_full" ? "full-depth" : "balanced";
+}
+
+function championWorkerSearchProfile(state: GameState): ChampionWorkerSearchProfile {
   const seatIdx = autoTurnSeatIdx(state);
-  return seatIdx != null && state.players[seatIdx]?.personality === "champion_full"
-    ? "full-depth"
-    : "balanced";
+  return championWorkerSearchProfileForPersonality(
+    seatIdx == null ? null : state.players[seatIdx]?.personality,
+  );
 }
 
 function canAutoAdvanceState(state: GameState) {
@@ -453,10 +470,6 @@ export const watch = query({
       .query("gameStates")
       .withIndex("by_gameId", (q) => q.eq("gameId", game._id))
       .unique();
-    const presence = await ctx.db
-      .query("gamePresence")
-      .withIndex("by_gameId", (q) => q.eq("gameId", game._id))
-      .take(12);
 
     const state = stateDoc?.state as GameState | undefined;
     return {
@@ -465,7 +478,7 @@ export const watch = query({
       viewerIsHost: game.creatorUserId === userId,
       inviteCode: game.inviteCode,
       participants: participants.sort((a, b) => a.seatIdx - b.seatIdx),
-      presence,
+      presence: [],
       state: state ? redactedStateForViewer(state, participant.seatIdx) : null,
       legalBids: state ? legalBidValues(state, participant.seatIdx) : [],
       legalCardKeys: state ? legalCardKeys(state, participant.seatIdx) : [],
@@ -484,6 +497,12 @@ export const touchPresence = mutation({
       .unique();
     const now = Date.now();
     if (existing) {
+      if (
+        existing.status === args.status &&
+        now - existing.lastSeenAt < PRESENCE_TOUCH_MIN_INTERVAL_MS
+      ) {
+        return existing._id;
+      }
       await ctx.db.patch(existing._id, { status: args.status, lastSeenAt: now });
       return existing._id;
     }
@@ -587,6 +606,9 @@ export const nudgeAutoTurn = mutation({
     const game = await getGameOrThrow(ctx, args.gameId);
     await requireParticipant(ctx, game._id, userId);
     if (game.status !== "active") return { scheduled: false, sequence: game.sequence };
+    if (Date.now() - game.updatedAt < CLIENT_AUTO_TURN_NUDGE_STALE_MS) {
+      return { scheduled: false, sequence: game.sequence, reason: "turn_not_stale" };
+    }
 
     const state = await getStateOrThrow(ctx, game._id);
     if (!canAutoAdvanceState(state)) return { scheduled: false, sequence: game.sequence };
@@ -610,10 +632,13 @@ export const recoverStaleAutoTurns = internalMutation({
   args: {},
   handler: async (ctx) => {
     const now = Date.now();
+    const staleBefore = now - STALE_AUTO_TURN_MS;
     const games = await ctx.db
       .query("games")
-      .withIndex("by_status", (q) => q.eq("status", "active"))
-      .order("desc")
+      .withIndex("by_status_and_updatedAt", (q) =>
+        q.eq("status", "active").lte("updatedAt", staleBefore),
+      )
+      .order("asc")
       .take(AUTO_TURN_WATCHDOG_SCAN_LIMIT);
     const recovered: Array<{
       gameId: Id<"games">;
@@ -622,7 +647,6 @@ export const recoverStaleAutoTurns = internalMutation({
     }> = [];
 
     for (const game of games) {
-      if (now - game.updatedAt < STALE_AUTO_TURN_MS) continue;
       const stateDoc = await ctx.db
         .query("gameStates")
         .withIndex("by_gameId", (q) => q.eq("gameId", game._id))
@@ -645,6 +669,41 @@ export const recoverStaleAutoTurns = internalMutation({
     }
 
     return { checked: games.length, recovered };
+  },
+});
+
+export const warmChampionWorker = action({
+  args: {
+    reason: v.optional(v.union(v.literal("lobby_select"), v.literal("create_room"))),
+  },
+  handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) throw new Error("Authentication required");
+
+    const endpoint = championWorkerHealthEndpoint();
+    if (!endpoint) return { ok: false, status: null, elapsedMs: 0, reason: "missing_worker_url" };
+
+    const controller = new AbortController();
+    const startedAt = Date.now();
+    const timeout = setTimeout(() => controller.abort(), 12_000);
+    try {
+      const response = await fetch(endpoint, { signal: controller.signal });
+      return {
+        ok: response.ok,
+        status: response.status,
+        elapsedMs: Date.now() - startedAt,
+        reason: args.reason ?? null,
+      };
+    } catch (error) {
+      return {
+        ok: false,
+        status: null,
+        elapsedMs: Date.now() - startedAt,
+        reason: shortFailureReason(error),
+      };
+    } finally {
+      clearTimeout(timeout);
+    }
   },
 });
 

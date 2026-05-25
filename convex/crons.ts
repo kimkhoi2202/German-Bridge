@@ -5,7 +5,7 @@ const crons = cronJobs();
 
 crons.interval(
   "recover stale automatic game turns",
-  { seconds: 15 },
+  { seconds: 30 },
   internal.games.recoverStaleAutoTurns,
   {},
 );

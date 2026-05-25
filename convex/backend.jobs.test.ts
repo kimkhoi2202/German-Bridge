@@ -10,6 +10,8 @@ import { api, internal } from "./_generated/api";
 import type { DataModel, Id } from "./_generated/dataModel";
 import schema from "./schema";
 import { runtimeChampionPolicyId } from "../src/lib/ai/runtimeChampion";
+import type { GameState } from "../src/lib/game";
+import { legalBidsFor, legalCardsFor } from "../src/lib/botObservation";
 
 declare global {
   interface ImportMeta {
@@ -30,6 +32,45 @@ async function authedClient(t: TestHarness, username: string): Promise<TestClien
     issuer: "https://german-bridge.test",
     subject: `${userId}|test-session`,
     tokenIdentifier: `https://german-bridge.test|${userId}`,
+  });
+}
+
+async function ratedUser(
+  t: TestHarness,
+  args: {
+    username: string;
+    rating: number;
+    ratingDeviation: number;
+    rankedGamesPlayed: number;
+    withProfile?: boolean;
+  },
+) {
+  return await t.run(async (ctx) => {
+    const userId = await ctx.db.insert("users", {
+      email: `${args.username}@example.test`,
+      name: args.username,
+    });
+    if (args.withProfile !== false) {
+      await ctx.db.insert("profiles", {
+        userId,
+        username: args.username.toLowerCase(),
+        displayName: args.username,
+        avatarSeed: args.rating,
+        createdAt: 1,
+        updatedAt: 1,
+      });
+    }
+    await ctx.db.insert("playerRatings", {
+      userId,
+      pool: "default",
+      rating: args.rating,
+      ratingDeviation: args.ratingDeviation,
+      volatility: 0.06,
+      rankedGamesPlayed: args.rankedGamesPlayed,
+      lastUpdatedAt: args.rating,
+      createdAt: 1,
+    });
+    return userId;
   });
 }
 
@@ -80,6 +121,64 @@ function geminiTextResponse(outputText: string, requestId: string) {
         "x-goog-request-id": requestId,
       },
     },
+  );
+}
+
+function championWorkerResponseFromRequest(init: RequestInit | undefined) {
+  const body = JSON.parse(String(init?.body ?? "{}")) as {
+    state: GameState;
+    searchProfile?: string;
+  };
+  const state = body.state;
+  const seatIdx = state.phase === "bidding" ? state.bidTurn : state.turnIdx;
+  const personality = state.players[seatIdx]?.personality ?? "champion_full";
+
+  if (state.phase === "bidding") {
+    const legalBids = legalBidsFor(state, seatIdx);
+    const bid = legalBids[0] ?? 0;
+    return new Response(
+      JSON.stringify({
+        decision: {
+          kind: "bid",
+          bid,
+          telemetry: { searchProfile: body.searchProfile },
+          trace: {
+            policyId: "test:champion-worker",
+            requestedPolicyId: "test:champion-worker",
+            personality,
+            fallback: false,
+            chosenAction: { label: `Bid ${bid}`, value: bid },
+            legalActionCount: legalBids.length,
+            legalActions: legalBids.map((value) => ({ label: `Bid ${value}`, value })),
+            topActions: [],
+          },
+        },
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  }
+
+  const legalCards = legalCardsFor(state, seatIdx);
+  const card = legalCards[0];
+  return new Response(
+    JSON.stringify({
+      decision: {
+        kind: "card",
+        cardKey: card?.key,
+        telemetry: { searchProfile: body.searchProfile },
+        trace: {
+          policyId: "test:champion-worker",
+          requestedPolicyId: "test:champion-worker",
+          personality,
+          fallback: false,
+          chosenAction: card ?? null,
+          legalActionCount: legalCards.length,
+          legalActions: legalCards,
+          topActions: [],
+        },
+      },
+    }),
+    { status: 200, headers: { "content-type": "application/json" } },
   );
 }
 
@@ -171,10 +270,15 @@ async function driveToRoundEnd(
 }
 
 describe("Convex backend game jobs", () => {
-  it("requires auth before exposing protected backend data", async () => {
+  it("requires auth before exposing protected backend data while allowing public leaderboard reads", async () => {
     const t = convexTest({ schema, modules });
 
     await expect(t.query(api.settings.get, {})).rejects.toThrow("Authentication required");
+    await expect(
+      t.query(api.ratings.leaderboard, {
+        paginationOpts: { numItems: 10, cursor: null },
+      }),
+    ).resolves.toMatchObject({ page: [], isDone: true });
     await expect(
       t.mutation(api.rooms.create, {
         playerCount: 4,
@@ -183,6 +287,53 @@ describe("Convex backend game jobs", () => {
         botMood: "mixed",
       }),
     ).rejects.toThrow("Authentication required");
+  });
+
+  it("lists the strongest rated players first with provisional and fallback profile data", async () => {
+    const t = convexTest({ schema, modules }) as TestHarness;
+    const viewer = await authedClient(t, "qa_leaderboard_viewer");
+    await ratedUser(t, {
+      username: "Middle",
+      rating: 1125.4,
+      ratingDeviation: 80,
+      rankedGamesPlayed: 12,
+    });
+    await ratedUser(t, {
+      username: "Strong",
+      rating: 1350.9,
+      ratingDeviation: 60,
+      rankedGamesPlayed: 30,
+    });
+    await ratedUser(t, {
+      username: "Fallback",
+      rating: 990.2,
+      ratingDeviation: 180,
+      rankedGamesPlayed: 2,
+      withProfile: false,
+    });
+
+    const page = await viewer.query(api.ratings.leaderboard, {
+      paginationOpts: { numItems: 10, cursor: null },
+    });
+
+    expect(page.page.map((row) => row.displayName)).toEqual([
+      "Strong",
+      "Middle",
+      "Fallback",
+    ]);
+    expect(page.page.map((row) => row.rating)).toEqual([1351, 1125, 990]);
+    expect(page.page[0]).toMatchObject({
+      rank: 1,
+      username: "strong",
+      provisional: false,
+      rankedGamesPlayed: 30,
+    });
+    expect(page.page[2]).toMatchObject({
+      displayName: "Fallback",
+      username: "fallback_example_tes",
+      provisional: true,
+      rankedGamesPlayed: 2,
+    });
   });
 
   it("starts a private room, runs scheduled phase jobs, and pauses on human turns", async () => {
@@ -259,6 +410,10 @@ describe("Convex backend game jobs", () => {
     expect(started.game.status).toBe("active");
     expect(started.game.isRanked).toBe(true);
 
+    await expect(guest.mutation(api.rooms.end, { gameId: room.gameId })).resolves.toMatchObject({
+      replacedByBot: true,
+      seatIdx: 1,
+    });
     await host.mutation(api.rooms.end, { gameId: room.gameId });
 
     const ended = await host.query(api.games.watch, { gameId: room.gameId });
@@ -271,6 +426,107 @@ describe("Convex backend game jobs", () => {
       rating: 1000,
       rankedGamesPlayed: 0,
     });
+  });
+
+  it("replaces a quitting human with Champion while another human remains, then lets them reclaim the seat", async () => {
+    vi.useFakeTimers();
+    try {
+      const t = convexTest({ schema, modules }) as TestHarness;
+      const host = await authedClient(t, "qa_replace_host");
+      const guest = await authedClient(t, "qa_replace_guest");
+
+      const room = await host.mutation(api.rooms.create, {
+        playerCount: 4,
+        decks: 1,
+        startingTricksPerHand: 2,
+        tricksPerHand: 2,
+        botMood: "mixed",
+      });
+      await guest.mutation(api.rooms.joinByCode, { inviteCode: room.inviteCode });
+      await host.mutation(api.rooms.start, { gameId: room.gameId, botMood: "mixed" });
+      await flushJobs(t);
+
+      const hostBidding = await host.query(api.games.watch, { gameId: room.gameId });
+      expect(hostBidding.state?.phase).toBe("bidding");
+
+      const quit = await guest.mutation(api.rooms.end, { gameId: room.gameId });
+      expect(quit).toMatchObject({ replacedByBot: true, seatIdx: 1 });
+
+      const afterQuit = await host.query(api.games.watch, { gameId: room.gameId });
+      expect(afterQuit.game.status).toBe("active");
+      expect(afterQuit.game.isRanked).toBe(false);
+      expect(afterQuit.state?.players[1]).toMatchObject({
+        isHuman: false,
+        personality: "champion",
+      });
+      const replacement = afterQuit.participants.find((participant) => participant.seatIdx === 1);
+      expect(replacement).toMatchObject({
+        kind: "bot",
+        personality: "champion",
+        replacedName: "qa_replace_guest",
+      });
+      await expect(guest.query(api.games.watch, { gameId: room.gameId })).rejects.toThrow(
+        "You are not in this game",
+      );
+
+      const reclaim = await guest.mutation(api.rooms.joinByCode, { inviteCode: room.inviteCode });
+      expect(reclaim).toMatchObject({ reclaimed: true, seatIdx: 1 });
+      const afterReclaimForHost = await host.query(api.games.watch, { gameId: room.gameId });
+      const reclaimedParticipant = afterReclaimForHost.participants.find(
+        (participant) => participant.seatIdx === 1,
+      );
+      expect(reclaimedParticipant).toMatchObject({
+        kind: "human",
+        name: "qa_replace_guest",
+      });
+      expect(afterReclaimForHost.game.isRanked).toBe(false);
+
+      const afterReclaimForGuest = await guest.query(api.games.watch, { gameId: room.gameId });
+      expect(afterReclaimForGuest.viewerSeatIdx).toBe(1);
+      expect(afterReclaimForGuest.state?.players[0]).toMatchObject({
+        isHuman: true,
+        name: "qa_replace_guest",
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("rejects new rooms when all three-digit invite codes are taken", async () => {
+    const t = convexTest({ schema, modules }) as TestHarness;
+    const host = await authedClient(t, "qa_code_fallback_host");
+
+    await t.run(async (ctx) => {
+      const hostUser = await ctx.db
+        .query("users")
+        .filter((q) => q.eq(q.field("email"), "qa_code_fallback_host"))
+        .unique();
+      if (!hostUser) throw new Error("Missing host user");
+      const now = Date.now();
+      for (let code = 1; code <= 999; code += 1) {
+        await ctx.db.insert("games", {
+          inviteCode: String(code).padStart(3, "0"),
+          creatorUserId: hostUser._id,
+          status: code % 2 === 0 ? "setup" : "active",
+          playerCount: 3,
+          decks: 1,
+          tricksPerHand: 1,
+          maxRounds: 1,
+          sequence: 0,
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
+    });
+
+    await expect(
+      host.mutation(api.rooms.create, {
+        playerCount: 3,
+        decks: 1,
+        tricksPerHand: 1,
+        botMood: "mixed",
+      }),
+    ).rejects.toThrow(/All invite codes are in use/);
   });
 
   it("accepts champion bots when creating and starting a private room", async () => {
@@ -308,6 +564,56 @@ describe("Convex backend game jobs", () => {
     const view = await player.query(api.games.watch, { gameId: room.gameId });
     expect(view.game.defaultBotMood).toBe("champion_full");
     expect(view.participants.slice(1).every((participant) => participant.personality === "champion_full")).toBe(true);
+  });
+
+  it("requests full-depth search from the champion worker for full-strength bots", async () => {
+    vi.useFakeTimers();
+    vi.stubEnv("CHAMPION_BOT_WORKER_URL", "https://champion-worker.test/decide");
+    vi.stubEnv("CHAMPION_BOT_WORKER_SECRET", "test-worker-secret");
+    vi.stubEnv("CHAMPION_FULL_STRENGTH_THINK_MS", "1000");
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) =>
+      championWorkerResponseFromRequest(init)
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    try {
+      const t = convexTest({ schema, modules }) as TestHarness;
+      const player = await authedClient(t, "qa_champion_full_worker_profile");
+
+      const room = await player.mutation(api.rooms.create, {
+        playerCount: 4,
+        decks: 2,
+        tricksPerHand: 2,
+        botMood: "champion_full",
+      });
+      await player.mutation(api.rooms.start, { gameId: room.gameId, botMood: "champion_full" });
+
+      for (let step = 0; step < 12 && fetchMock.mock.calls.length === 0; step += 1) {
+        await flushJobs(t);
+        const view = await player.query(api.games.watch, { gameId: room.gameId });
+        if (view.state?.phase === "bidding" && view.legalBids.length > 0) {
+          await player.mutation(api.games.placeBid, { gameId: room.gameId, bid: view.legalBids[0] });
+        } else if (view.state?.phase === "playing" && view.legalCardKeys.length > 0) {
+          await player.mutation(api.games.playCard, { gameId: room.gameId, cardKey: view.legalCardKeys[0] });
+        } else if (view.state?.phase === "round-end") {
+          await player.mutation(api.games.advanceRound, { gameId: room.gameId });
+        }
+      }
+
+      expect(fetchMock).toHaveBeenCalled();
+      const firstBody = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body ?? "{}")) as {
+        searchProfile?: string;
+        state?: GameState;
+      };
+      const seatIdx =
+        firstBody.state?.phase === "bidding" ? firstBody.state.bidTurn : firstBody.state?.turnIdx;
+      expect(firstBody.state?.players[seatIdx ?? -1]?.personality).toBe("champion_full");
+      expect(firstBody.searchProfile).toBe("full-depth");
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+      vi.useRealTimers();
+    }
   });
 
   it("auto-joins shared setup room links into the next open seat", async () => {
