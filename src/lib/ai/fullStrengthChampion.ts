@@ -13,7 +13,7 @@ import type { GameState } from "../game";
 import { createObservation } from "../botObservation";
 import { championSnapshotId } from "./championSnapshot";
 import { createChampionSnapshotPolicy, createRolloutSearchPolicy } from "./policies";
-import type { ScoredAction } from "./policies";
+import type { BotPolicy, ScoredAction } from "./policies";
 import { rankExpectedBidScores } from "./bidRanking";
 import { createSeededRng } from "./rng";
 import type { SeededRng } from "./rng";
@@ -137,6 +137,55 @@ interface FullStrengthParallelSummary {
 
 export function normalizeFullStrengthSearchProfile(value: unknown): FullStrengthSearchProfile {
   return value === "full-depth" ? "full-depth" : DEFAULT_FULL_STRENGTH_SEARCH_PROFILE;
+}
+
+export function createFullStrengthChampionPolicy(
+  options: FullStrengthOptions = {},
+): BotPolicy {
+  const searchProfile = normalizeFullStrengthSearchProfile(options.searchProfile ?? "full-depth");
+  const thinkMs = options.thinkMs ?? DEFAULT_FULL_STRENGTH_THINK_MS;
+
+  return {
+    id: `${fullStrengthChampionPolicyId}-${searchProfile}`,
+    bid({ state, playerIdx }) {
+      return chooseFullStrengthChampionBidWithTrace(state, playerIdx, {
+        ...options,
+        thinkMs,
+        searchProfile,
+      }).action;
+    },
+    play({ state, playerIdx }) {
+      return chooseFullStrengthChampionCardWithTrace(state, playerIdx, {
+        ...options,
+        thinkMs,
+        searchProfile,
+      }).action;
+    },
+    scoreBidActions({ state, playerIdx }) {
+      const decision = chooseFullStrengthChampionBidWithTrace(state, playerIdx, {
+        ...options,
+        thinkMs,
+        searchProfile,
+      });
+      return decision.trace.legalActions.flatMap((action) =>
+        action.kind === "bid" && typeof action.score === "number"
+          ? [{ action: action.bid, score: action.score }]
+          : [],
+      );
+    },
+    scorePlayActions({ state, playerIdx }) {
+      const decision = chooseFullStrengthChampionCardWithTrace(state, playerIdx, {
+        ...options,
+        thinkMs,
+        searchProfile,
+      });
+      return decision.trace.legalActions.flatMap((action) =>
+        action.kind === "card" && typeof action.score === "number"
+          ? [{ action: action.card, score: action.score }]
+          : [],
+      );
+    },
+  };
 }
 
 export function chooseFullStrengthChampionBidWithTrace(

@@ -23,6 +23,11 @@ describe("parallel champion scorer", () => {
     expect(resolveChampionParallelWorkers("off")).toBe(0);
     expect(resolveChampionParallelWorkers("2")).toBe(2);
     expect(resolveChampionParallelWorkers("auto")).toBeGreaterThanOrEqual(2);
+    expect(resolveChampionParallelWorkers("max")).toBeGreaterThanOrEqual(
+      resolveChampionParallelWorkers("auto"),
+    );
+    expect(resolveChampionParallelWorkers("all")).toBe(resolveChampionParallelWorkers("max"));
+    expect(resolveChampionParallelWorkers("full")).toBe(resolveChampionParallelWorkers("max"));
   });
 
   it("matches single-thread bid scores while using worker threads", async () => {

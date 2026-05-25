@@ -51,6 +51,9 @@ export function resolveChampionParallelWorkers(value: string | undefined) {
   if (raw === "auto") {
     return Math.max(2, Math.min(MAX_AUTO_WORKERS, availableParallelism() - 1));
   }
+  if (raw === "max" || raw === "all" || raw === "full") {
+    return Math.max(2, availableParallelism());
+  }
   const parsed = Number.parseInt(raw, 10);
   return Number.isFinite(parsed) && parsed > 1 ? parsed : 0;
 }

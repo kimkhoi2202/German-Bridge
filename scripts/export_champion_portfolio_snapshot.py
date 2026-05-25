@@ -23,14 +23,21 @@ def main() -> None:
         str(source["checkpoint_id"]): Path(source["checkpoint_path"])
         for source in manifest.get("sources", [])
     }
+    source_inference = {
+        str(source["checkpoint_id"]): normalize_inference_config(source.get("inference"))
+        for source in manifest.get("sources", [])
+    }
     missing = [checkpoint_id for checkpoint_id in selected_ids if checkpoint_id not in source_paths]
     if missing:
         raise ValueError(f"portfolio manifest is missing source paths for: {', '.join(missing)}")
 
-    models = {
-        checkpoint_id: export_checkpoint(source_paths[checkpoint_id])
-        for checkpoint_id in selected_ids
-    }
+    models = {}
+    for checkpoint_id in selected_ids:
+        model = export_checkpoint(source_paths[checkpoint_id])
+        inference = source_inference.get(checkpoint_id)
+        if inference:
+            model["inference"] = inference
+        models[checkpoint_id] = model
     exported: dict[str, Any] = {
         "checkpointId": manifest["portfolio_id"],
         "createdBy": manifest.get("created_by"),
@@ -62,6 +69,22 @@ def main() -> None:
         "selections": len(exported["portfolio"]["selection"]),
         "bytes": out.stat().st_size,
     }, indent=2))
+
+
+def normalize_inference_config(value: Any) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        return {}
+    normalized: dict[str, Any] = {}
+    policy_weight = value.get("policy_logit_weight", value.get("policyLogitWeight"))
+    if policy_weight is not None:
+        normalized["policyLogitWeight"] = float(policy_weight)
+    bid_scoring = value.get("bid_scoring", value.get("bidScoring"))
+    if bid_scoring is not None:
+        normalized["bidScoring"] = str(bid_scoring)
+    bid_aggression = value.get("bid_aggression", value.get("bidAggression"))
+    if bid_aggression is not None:
+        normalized["bidAggression"] = float(bid_aggression)
+    return normalized
 
 
 if __name__ == "__main__":

@@ -10,6 +10,7 @@ const OPPONENT_PROFILE_FEATURES = 18;
 
 interface SnapshotModelWeights {
   checkpointId: string;
+  inference?: SnapshotInferenceConfig;
   architecture: {
     architectureVersion?: number;
     featureDim: number;
@@ -37,6 +38,7 @@ interface SnapshotModelWeights {
 
 interface SnapshotPortfolioWeights {
   checkpointId: string;
+  inference?: SnapshotInferenceConfig;
   createdBy?: string;
   trainingMode?: string;
   notes?: string;
@@ -54,6 +56,12 @@ interface SnapshotPortfolioWeights {
 }
 
 type SnapshotWeights = SnapshotModelWeights | SnapshotPortfolioWeights;
+
+interface SnapshotInferenceConfig {
+  policyLogitWeight?: number;
+  bidScoring?: "calibrated" | "action_value";
+  bidAggression?: number;
+}
 
 const SNAPSHOT = snapshotWeights as SnapshotWeights;
 
@@ -80,15 +88,25 @@ export function scoreChampionBidActions(observation: BotObservation): ChampionAc
   const model = selectSnapshotModel(observation);
   if (!model) return [];
   const output = forward(encodeObservation(observation), model);
+  const policyLogitWeight = snapshotPolicyLogitWeight(model);
+  const bidScoring = snapshotBidScoring(model);
+  const bidAggression = snapshotBidAggression(model);
   return observation.legalBids
     .flatMap((bid) => {
       if (bid < 0 || bid > MAX_TRICKS_2_DECK) return [];
       const policyScore = output.policyLogits[bid];
+      const actionValueScore =
+        output.actionValues && model.architecture.auxiliaryHeadsTrained ? output.actionValues[bid] : null;
       const calibratedScore =
         output.bidTrickLogits && model.architecture.auxiliaryHeadsTrained
           ? expectedBidScore(output.bidTrickLogits, bid, observation.tricksTotal)
           : null;
-      const score = calibratedScore == null ? policyScore : calibratedScore + 0.01 * policyScore;
+      const score =
+        bidScoring === "action_value" && actionValueScore != null
+          ? actionValueScore + policyLogitWeight * policyScore + bidAggression * bid
+          : calibratedScore == null
+            ? policyScore
+            : calibratedScore + policyLogitWeight * policyScore + bidAggression * bid;
       if (!Number.isFinite(score)) return [];
       return [{ actionIndex: bid, label: `Bid ${bid}`, score, bid }];
     })
@@ -100,6 +118,7 @@ export function scoreChampionCardActions(observation: BotObservation): ChampionA
   const model = selectSnapshotModel(observation);
   if (!model) return [];
   const output = forward(encodeObservation(observation), model);
+  const policyLogitWeight = snapshotPolicyLogitWeight(model);
   return observation.legalCards
     .flatMap((card) => {
       const index = cardIndex(card);
@@ -108,7 +127,7 @@ export function scoreChampionCardActions(observation: BotObservation): ChampionA
       const policyScore = output.policyLogits[actionIndex];
       const actionValueScore =
         output.actionValues && model.architecture.auxiliaryHeadsTrained ? output.actionValues[actionIndex] : null;
-      const score = actionValueScore == null ? policyScore : actionValueScore + 0.01 * policyScore;
+      const score = actionValueScore == null ? policyScore : actionValueScore + policyLogitWeight * policyScore;
       if (!Number.isFinite(score)) return [];
       return [
         {
@@ -204,6 +223,18 @@ function selectPortfolioCheckpointId(observation: BotObservation): string | null
 
 function isPortfolioSnapshot(snapshot: SnapshotWeights): snapshot is SnapshotPortfolioWeights {
   return "portfolio" in snapshot;
+}
+
+function snapshotPolicyLogitWeight(model: SnapshotModelWeights): number {
+  return model.inference?.policyLogitWeight ?? SNAPSHOT.inference?.policyLogitWeight ?? 0.01;
+}
+
+function snapshotBidScoring(model: SnapshotModelWeights): "calibrated" | "action_value" {
+  return model.inference?.bidScoring ?? SNAPSHOT.inference?.bidScoring ?? "calibrated";
+}
+
+function snapshotBidAggression(model: SnapshotModelWeights): number {
+  return model.inference?.bidAggression ?? SNAPSHOT.inference?.bidAggression ?? 0;
 }
 
 function encodeObservation(observation: BotObservation): number[] {

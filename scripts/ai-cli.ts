@@ -3,6 +3,7 @@ import {
   createRolloutSearchPolicy,
   type BotPolicy,
 } from "../src/lib/ai/policies";
+import { createFullStrengthChampionPolicy } from "../src/lib/ai/fullStrengthChampion";
 
 export interface ParsedArgs {
   [key: string]: string | boolean | undefined;
@@ -47,6 +48,14 @@ export function policyArg(args: ParsedArgs, playerCount: number): BotPolicy[] | 
     const policy = createChampionSnapshotPolicy("champion-snapshot");
     return Array.from({ length: playerCount }, () => policy);
   }
+  if (value === "full-strength" || value === "full-depth") {
+    const thinkMs = numberArg(args, "think-ms", 30_000);
+    const policy = createFullStrengthChampionPolicy({
+      thinkMs,
+      searchProfile: "full-depth",
+    });
+    return Array.from({ length: playerCount }, () => policy);
+  }
   if (value === "rollout" || value === "champion-rollout") {
     const rolloutsPerMove = numberArg(args, "rollouts", 8);
     const depthTricks = numberArg(args, "depth", 1);
@@ -74,5 +83,7 @@ export function policyArg(args: ParsedArgs, playerCount: number): BotPolicy[] | 
     });
     return Array.from({ length: playerCount }, () => policy);
   }
-  throw new Error(`Unsupported --policy ${value}. Use baseline, champion, rollout, or champion-rollout.`);
+  throw new Error(
+    `Unsupported --policy ${value}. Use baseline, champion, full-strength, rollout, or champion-rollout.`,
+  );
 }
