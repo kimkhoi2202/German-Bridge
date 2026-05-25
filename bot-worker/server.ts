@@ -21,6 +21,9 @@ const maxThinkMs = Number.parseInt(
 );
 const parallelWorkerCount = resolveChampionParallelWorkers(process.env.CHAMPION_PARALLEL_WORKERS);
 const defaultSearchProfile = normalizeFullStrengthSearchProfile(process.env.CHAMPION_SEARCH_PROFILE);
+const forcedSearchProfile = process.env.CHAMPION_FORCE_SEARCH_PROFILE
+  ? normalizeFullStrengthSearchProfile(process.env.CHAMPION_FORCE_SEARCH_PROFILE)
+  : null;
 const parallelScorer = parallelWorkerCount > 1
   ? createWorkerThreadChampionScorer({ workerCount: parallelWorkerCount })
   : null;
@@ -73,12 +76,16 @@ async function handleRequest(req: Request) {
   }
 
   const seatIdx = state.phase === "bidding" ? state.bidTurn : state.phase === "playing" ? state.turnIdx : null;
-  if (seatIdx == null || !isChampionPersonality(state.players[seatIdx]?.personality)) {
+  const playerPersonality = seatIdx == null ? null : state.players[seatIdx]?.personality;
+  if (seatIdx == null || !isChampionPersonality(playerPersonality)) {
     return jsonResponse(400, { error: "not_champion_turn" });
   }
 
   const thinkMs = Math.min(Math.max(1, body.thinkMs ?? maxThinkMs), maxThinkMs);
-  const searchProfile = normalizeFullStrengthSearchProfile(body.searchProfile ?? defaultSearchProfile);
+  const requestedSearchProfile = normalizeFullStrengthSearchProfile(body.searchProfile ?? defaultSearchProfile);
+  const searchProfile = playerPersonality === "champion_full"
+    ? "full-depth"
+    : forcedSearchProfile ?? requestedSearchProfile;
   const startedAt = Date.now();
   console.log(
     JSON.stringify({
@@ -185,6 +192,9 @@ createServer(async (req, res) => {
 }).listen(port, "0.0.0.0", () => {
   console.log(`Full-strength champion worker listening on :${port}`);
   console.log(`Default champion search profile: ${defaultSearchProfile}`);
+  if (forcedSearchProfile) {
+    console.log(`Forced champion search profile: ${forcedSearchProfile}`);
+  }
   if (parallelScorer) {
     console.log(`Parallel champion search enabled with ${parallelScorer.workerCount} worker threads`);
   }
