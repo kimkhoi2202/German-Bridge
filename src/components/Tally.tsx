@@ -34,6 +34,9 @@ export function TallyTable({
 
   return (
     <div className="gb-tally">
+      <div className="gb-tally-key">
+        Each hand cell shows bid/took and hand score. Made bids score 10 plus bid; misses lose the bid.
+      </div>
       <div
         className="gb-tally-paper"
         style={{ ["--rounds" as string]: history.length || 1 }}

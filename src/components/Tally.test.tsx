@@ -26,6 +26,7 @@ describe("TallyTable", () => {
 
     const rows = Array.from(container.querySelectorAll(".gb-tally-row"));
 
+    expect(container).toHaveTextContent("Each hand cell shows bid/took and hand score");
     expect(rows).toHaveLength(3);
     expect(within(rows[0] as HTMLElement).getByText("Ben")).toBeInTheDocument();
     expect(rows[0]).toHaveClass("you");

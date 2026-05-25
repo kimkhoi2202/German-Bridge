@@ -79,7 +79,8 @@ export default defineSchema({
   })
     .index("by_inviteCode", ["inviteCode"])
     .index("by_creatorUserId_and_status", ["creatorUserId", "status"])
-    .index("by_status", ["status"]),
+    .index("by_status", ["status"])
+    .index("by_status_and_updatedAt", ["status", "updatedAt"]),
 
   gameParticipants: defineTable({
     gameId: v.id("games"),
@@ -98,6 +99,10 @@ export default defineSchema({
       v.literal("gemini"),
     ),
     joinedAt: v.number(),
+    replacedUserId: v.optional(v.id("users")),
+    replacedUsername: v.optional(v.string()),
+    replacedName: v.optional(v.string()),
+    replacedAt: v.optional(v.number()),
   })
     .index("by_gameId_and_seatIdx", ["gameId", "seatIdx"])
     .index("by_gameId", ["gameId"])
@@ -185,6 +190,38 @@ export default defineSchema({
     .index("by_gameId_and_userId", ["gameId", "userId"])
     .index("by_gameId", ["gameId"])
     .index("by_userId", ["userId"]),
+
+  physicalScoreSheets: defineTable({
+    ownerUserId: v.id("users"),
+    status: v.union(v.literal("active"), v.literal("finished")),
+    playerNames: v.array(v.string()),
+    decks: v.number(),
+    startingTricksPerHand: v.number(),
+    tricksPerHand: v.number(),
+    initialDealerIdx: v.number(),
+    displayOrder: v.array(v.number()),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+    finishedAt: v.optional(v.number()),
+  })
+    .index("by_ownerUserId_and_status", ["ownerUserId", "status"])
+    .index("by_ownerUserId", ["ownerUserId"]),
+
+  physicalScoreHands: defineTable({
+    sheetId: v.id("physicalScoreSheets"),
+    ownerUserId: v.id("users"),
+    handNumber: v.number(),
+    handSize: v.number(),
+    dealerIdx: v.number(),
+    bids: v.array(v.number()),
+    won: v.array(v.number()),
+    scores: v.array(v.number()),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_sheetId_and_handNumber", ["sheetId", "handNumber"])
+    .index("by_sheetId", ["sheetId"])
+    .index("by_ownerUserId", ["ownerUserId"]),
 
   userStats: defineTable({
     userId: v.id("users"),
