@@ -28,8 +28,16 @@ function authErrorMessage(err: unknown, mode: Mode, username: string) {
   if (mode === "signUp" && message.includes("already exists")) {
     return `An account named ${username} already exists. I switched you to Sign in.`;
   }
-  if (message.includes("invalid password") || message.includes("invalid credentials")) {
+  if (
+    message.includes("invalidaccountid") ||
+    message.includes("invalidsecret") ||
+    message.includes("invalid password") ||
+    message.includes("invalid credentials")
+  ) {
     return "The username or password you entered is incorrect.";
+  }
+  if (message.includes("toomanyfailedattempts")) {
+    return "Too many failed attempts. Please wait before trying again.";
   }
   if (message.includes("password must be")) {
     return "Password must be 8-128 characters.";
@@ -62,12 +70,18 @@ export default function SignInPage() {
     setSubmitting(true);
     const cleanUsername = normalizeUsername(username);
     try {
-      await signIn("password", {
+      const result = await signIn("password", {
         flow: mode,
         username: cleanUsername,
         email: cleanUsername,
         password,
       });
+      if (!result.signingIn) {
+        setError(
+          authErrorMessage(new Error("Invalid credentials"), mode, cleanUsername),
+        );
+        return;
+      }
       router.replace(getRedirectPath());
     } catch (err) {
       if (mode === "signUp" && err instanceof Error && err.message.toLowerCase().includes("already exists")) {
