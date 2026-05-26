@@ -60,9 +60,13 @@ export const metadata: Metadata = {
     },
   },
   icons: {
-    icon: [{ url: "/favicon.svg", type: "image/svg+xml" }],
-    shortcut: [{ url: "/favicon.svg", type: "image/svg+xml" }],
-    apple: [{ url: "/favicon.svg", type: "image/svg+xml" }],
+    icon: [
+      { url: "/favicon.ico", sizes: "any", type: "image/x-icon" },
+      { url: "/favicon.svg", type: "image/svg+xml" },
+      { url: "/favicon-48x48.png", sizes: "48x48", type: "image/png" },
+    ],
+    shortcut: [{ url: "/favicon.ico", sizes: "any", type: "image/x-icon" }],
+    apple: [{ url: "/apple-touch-icon.png", sizes: "180x180", type: "image/png" }],
   },
   manifest: "/manifest.webmanifest",
 };
@@ -81,6 +85,8 @@ const structuredData = {
   description: siteDescription,
   applicationCategory: "GameApplication",
   operatingSystem: "Web Browser",
+  image: `${siteUrl}/icon-512.png`,
+  logo: `${siteUrl}/icon-512.png`,
   offers: {
     "@type": "Offer",
     price: "0",

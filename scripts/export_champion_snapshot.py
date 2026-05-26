@@ -34,6 +34,7 @@ def export_checkpoint(checkpoint: str | Path) -> dict[str, Any]:
     state = payload["state_dict"]
     metadata = payload.get("metadata", {})
     architecture = payload.get("architecture", {})
+    has_value = "value.weight" in state and "value.bias" in state
     has_action_value = "action_value.weight" in state and "action_value.bias" in state
     has_bid_tricks = "bid_tricks.weight" in state and "bid_tricks.bias" in state
     exported = {
@@ -46,6 +47,7 @@ def export_checkpoint(checkpoint: str | Path) -> dict[str, Any]:
             "hiddenDim": int(architecture.get("hidden_dim") or state["encoder.0.weight"].shape[0]),
             "featureDim": int(architecture.get("feature_dim") or state["encoder.0.weight"].shape[1]),
             "actionDim": int(state["policy.bias"].shape[0]),
+            "valueDim": int(state["value.bias"].shape[0]) if has_value else 0,
             "bidTrickDim": int(state["bid_tricks.bias"].shape[0]) if has_bid_tricks else 0,
             "auxiliaryHeadsTrained": bool(architecture.get("auxiliary_heads_trained", False)),
         },
@@ -58,6 +60,9 @@ def export_checkpoint(checkpoint: str | Path) -> dict[str, Any]:
             "policyBias": tensor_to_list(state["policy.bias"]),
         },
     }
+    if has_value:
+        exported["layers"]["valueWeight"] = tensor_to_list(state["value.weight"])
+        exported["layers"]["valueBias"] = tensor_to_list(state["value.bias"])
     if has_action_value:
         exported["layers"]["actionValueWeight"] = tensor_to_list(state["action_value.weight"])
         exported["layers"]["actionValueBias"] = tensor_to_list(state["action_value.bias"])
