@@ -4346,34 +4346,6 @@ input:focus-visible {
   padding: 0;
 }
 
-.gb-bid-waiting {
-  min-height: 54px;
-  display: grid;
-  place-items: center;
-  align-content: center;
-  gap: 8px;
-  border: 1px solid var(--control-border);
-  border-radius: 14px;
-  background: oklch(0.02 0.010 160 / 0.34);
-  color: var(--seat-chip-name);
-  font-size: 15px;
-  font-weight: 700;
-  text-align: center;
-}
-
-.gb-bid-waiting span:last-child {
-  color: var(--seat-chip-meta);
-  font-size: 12px;
-  font-weight: 500;
-}
-
-.gb-bid-preselect {
-  min-height: auto;
-  gap: 4px;
-  margin-bottom: -2px;
-  padding: 10px 12px;
-}
-
 .gb-bid-foot {
   display: flex;
   align-items: center;
@@ -4492,7 +4464,6 @@ input:focus-visible {
   .gb-bid-panel .gb-bid-context,
   .gb-bid-rule-note,
   .gb-bid-panel .gb-bid-numbers,
-  .gb-bid-panel .gb-bid-preselect,
   .gb-bid-panel .gb-bid-trump-inline {
     display: none;
   }
@@ -7855,7 +7826,6 @@ input:focus-visible {
   .gb-bid-panel .gb-bid-titleblock,
   .gb-bid-panel .gb-bid-context,
   .gb-bid-rule-note,
-  .gb-bid-panel .gb-bid-preselect,
   .gb-bid-panel .gb-bid-trump-inline {
     display: none;
   }

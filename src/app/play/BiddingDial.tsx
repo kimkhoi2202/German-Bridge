@@ -37,7 +37,7 @@ export function BiddingDial({
     isBidding &&
     state.bidTurn === viewerIdx &&
     viewerIsHuman;
-  const canPrepareBid = viewerIsHuman && !isSubmitting;
+  const canPrepareBid = yourTurn && !isSubmitting;
   const isPanel = variant === "panel";
 
   const placedBids = state ? state.bids.filter((b): b is number => b != null) : [];
@@ -50,16 +50,13 @@ export function BiddingDial({
   const firstLegalBid = bidOptions.find((bid) => restricted !== bid) ?? null;
   const bidKey = state ? `${state.round}:${state.trickIdx}:${viewerIdx}` : "";
   const viewerHasBid = state?.bids[viewerIdx] != null;
-  const activeBidderName = state?.players[state.bidTurn]?.name ?? "another player";
 
   const [v, setV] = useState<number | null>(null);
-  const [queuedBid, setQueuedBid] = useState<number | null>(null);
   const [submittedBidKey, setSubmittedBidKey] = useState<string | null>(null);
   const [initializedBidKey, setInitializedBidKey] = useState<string | null>(null);
 
   useEffect(() => {
     setV(null);
-    setQueuedBid(null);
     setSubmittedBidKey(null);
     setInitializedBidKey(null);
   }, [bidKey, isBidding]);
@@ -69,46 +66,6 @@ export function BiddingDial({
       !state ||
       !isBidding ||
       !yourTurn ||
-      queuedBid == null ||
-      isSubmitting ||
-      submittedBidKey === bidKey ||
-      viewerHasBid
-    ) {
-      return;
-    }
-
-    if (queuedBid < 0 || queuedBid > state.tricksTotal) {
-      setQueuedBid(null);
-      return;
-    }
-    if (restricted === queuedBid) {
-      setQueuedBid(null);
-      return;
-    }
-
-    setSubmittedBidKey(bidKey);
-    if (onBid) onBid(queuedBid);
-    else localPlaceBid(viewerIdx, queuedBid);
-  }, [
-    bidKey,
-    isBidding,
-    isSubmitting,
-    localPlaceBid,
-    onBid,
-    queuedBid,
-    restricted,
-    state,
-    submittedBidKey,
-    viewerHasBid,
-    viewerIdx,
-    yourTurn,
-  ]);
-
-  useEffect(() => {
-    if (
-      !state ||
-      !isBidding ||
-      !viewerIsHuman ||
       viewerHasBid ||
       isSubmitting ||
       initializedBidKey === bidKey ||
@@ -117,7 +74,7 @@ export function BiddingDial({
       return;
     }
 
-    setV((current) => current ?? queuedBid ?? firstLegalBid);
+    setV((current) => current ?? firstLegalBid);
     setInitializedBidKey(bidKey);
   }, [
     bidKey,
@@ -125,10 +82,9 @@ export function BiddingDial({
     initializedBidKey,
     isBidding,
     isSubmitting,
-    queuedBid,
     state,
     viewerHasBid,
-    viewerIsHuman,
+    yourTurn,
   ]);
 
   const selectBid = (bid: number) => {
@@ -144,46 +100,26 @@ export function BiddingDial({
     onChange: selectBid,
   });
 
-  if (!state || !isBidding || viewerHasBid || submittedBidKey === bidKey) return null;
+  if (!state || !isBidding || !yourTurn || viewerHasBid || submittedBidKey === bidKey) return null;
 
-  const displayedBid = activeBid ?? queuedBid;
+  const displayedBid = activeBid;
   const currentBidForStep = displayedBid ?? firstLegalBid ?? 0;
   const submitDisabled = activeBid == null || isSubmitting || (yourTurn && restricted === activeBid);
-  const selectedQueuedBid = !yourTurn && queuedBid != null && activeBid === queuedBid;
   const actionDisabled = submitDisabled;
   const submitTitle =
     yourTurn && restricted === activeBid
       ? "Total bids can't equal total cards"
-      : selectedQueuedBid
-        ? "Clear queued bid"
       : activeBid == null
         ? "Choose a bid first"
         : "";
-  const submitLabel = yourTurn
-    ? "Place bid"
-    : selectedQueuedBid
-      ? "Clear queue"
-      : queuedBid == null
-        ? "Queue bid"
-        : "Update queue";
-  const mobilePhaseLabel = yourTurn ? `Total bid so far: ${placedBidTotal}` : "Bidding Phase";
+  const submitLabel = "Place bid";
+  const mobilePhaseLabel = `Total bid so far: ${placedBidTotal}`;
   const restrictionHint =
     restricted != null
-      ? yourTurn
-        ? `Last bidder: ${restricted} locked. Total cannot equal ${state.tricksTotal}.`
-        : `Last bidder cannot choose ${restricted}. Total cannot equal ${state.tricksTotal}.`
+      ? `Last bidder: ${restricted} locked. Total cannot equal ${state.tricksTotal}.`
       : null;
   const handleSubmitBid = () => {
     if (actionDisabled || activeBid == null) return;
-    if (!yourTurn) {
-      if (selectedQueuedBid) {
-        setQueuedBid(null);
-        setV(firstLegalBid);
-        return;
-      }
-      setQueuedBid(activeBid);
-      return;
-    }
     setSubmittedBidKey(bidKey);
     if (onBid) onBid(activeBid);
     else localPlaceBid(viewerIdx, activeBid);
@@ -222,8 +158,7 @@ export function BiddingDial({
       <motion.div
         className={[
           "gb-bid-card",
-          yourTurn ? "is-active-turn" : viewerIsHuman ? "is-prebid" : "is-observing",
-          queuedBid != null ? "has-queued-bid" : "",
+          "is-active-turn",
         ].join(" ")}
         initial={{ opacity: 0, transform: "translateY(18px) scale(0.98)" }}
         animate={{ opacity: 1, transform: "translateY(0) scale(1)" }}
@@ -232,7 +167,7 @@ export function BiddingDial({
         <div className="gb-bid-head">
           <div className="gb-bid-titleblock">
             <h2 id={titleId} className="gb-bid-title">
-              {yourTurn ? "Your bid" : "Pre-bid"}
+              Your bid
             </h2>
           </div>
           {viewerIsHuman && (
@@ -292,39 +227,21 @@ export function BiddingDial({
           </div>
         )}
 
-        {viewerIsHuman ? (
-          <>
-            {!yourTurn && (
-              <div className="gb-bid-waiting gb-bid-preselect mono">
-                <span>{activeBidderName} choosing</span>
-                <span>
-                  {queuedBid == null ? "Pre-bid optional" : `Queued ${queuedBid}`}
-                </span>
-              </div>
-            )}
-
-            <div className="gb-bid-foot">
-              <Button
-                type="button"
-                className="gb-bid-submit"
-                size="lg"
-                iconLeading={ArrowUp}
-                isDisabled={actionDisabled || !canPrepareBid}
-                isLoading={isSubmitting}
-                showTextWhileLoading
-                title={submitTitle}
-                onClick={handleSubmitBid}
-              >
-                <span className="gb-bid-submit-label">{submitLabel}</span>
-              </Button>
-            </div>
-          </>
-        ) : (
-          <div className="gb-bid-waiting mono">
-            <span>{activeBidderName} is choosing a bid.</span>
-            <span>Your bid is coming up.</span>
-          </div>
-        )}
+        <div className="gb-bid-foot">
+          <Button
+            type="button"
+            className="gb-bid-submit"
+            size="lg"
+            iconLeading={ArrowUp}
+            isDisabled={actionDisabled || !canPrepareBid}
+            isLoading={isSubmitting}
+            showTextWhileLoading
+            title={submitTitle}
+            onClick={handleSubmitBid}
+          >
+            <span className="gb-bid-submit-label">{submitLabel}</span>
+          </Button>
+        </div>
       </motion.div>
     </div>
   );

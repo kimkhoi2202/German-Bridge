@@ -474,7 +474,14 @@ function LiveGameContent() {
   }
 
   async function handleBid(bid: number) {
-    if (pendingBid || data?.state?.phase !== "bidding") return;
+    if (
+      pendingBid ||
+      data?.state?.phase !== "bidding" ||
+      data.state.bidTurn !== 0 ||
+      data.state.players[0]?.isHuman !== true
+    ) {
+      return;
+    }
     pendingBidSequenceRef.current = data.game.sequence;
     setPendingBid(true);
     setError(null);

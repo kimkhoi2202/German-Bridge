@@ -797,6 +797,8 @@ export function TableView({
   const isHumanActing =
     (state.phase === "bidding" && state.bidTurn === 0) ||
     (state.phase === "playing" && state.turnIdx === 0 && state.trickWinner == null);
+  const isViewerBidTurn =
+    state.phase === "bidding" && state.bidTurn === 0 && state.players[0]?.isHuman === true;
   const quitWillUseChampionReplacement =
     !!onAbandon && state.players.filter((player) => player.isHuman).length > 1;
   const compactTrickViewport = tableFanMaxWidth < 520;
@@ -1176,7 +1178,7 @@ export function TableView({
           </div>
         </div>
 
-        {state.phase === "bidding" && (
+        {isViewerBidTurn && (
           <div className="gb-bid-stack">
             <div className="gb-table-dock" data-mode="bid">
               <BiddingDial

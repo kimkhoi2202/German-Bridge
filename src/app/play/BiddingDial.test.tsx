@@ -148,46 +148,7 @@ describe("BiddingDial", () => {
     expect(screen.getByRole("button", { name: "Place bid" })).not.toBeDisabled();
   });
 
-  it("lets the viewer queue and update a bid before their turn", () => {
-    const onBid = vi.fn();
-    useMatch.setState({
-      state: biddingState({
-        bidTurn: 1,
-        bids: [null, null, 1],
-        players: [
-          { id: "you", name: "You", isHuman: true, personality: "mixed" },
-          { id: "bot1", name: "Margot", isHuman: false, personality: "mixed" },
-          { id: "bot2", name: "Theodore", isHuman: false, personality: "mixed" },
-        ],
-      }),
-    });
-
-    render(<BiddingDial onBid={onBid} />);
-
-    expect(screen.getByRole("heading", { name: "Pre-bid" })).toBeInTheDocument();
-    expect(screen.getByText("Margot choosing")).toBeInTheDocument();
-    expect(screen.getByText("Pre-bid optional")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Queue bid" })).not.toBeDisabled();
-
-    fireEvent.click(screen.getByRole("button", { name: "Increase bid" }));
-    fireEvent.click(screen.getByRole("button", { name: "Queue bid" }));
-
-    expect(onBid).not.toHaveBeenCalled();
-    expect(screen.getByText("Queued 1")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "Increase bid" }));
-    fireEvent.click(screen.getByRole("button", { name: "Update queue" }));
-
-    expect(onBid).not.toHaveBeenCalled();
-    expect(screen.getByText("Queued 2")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "Clear queue" }));
-
-    expect(screen.queryByText("Queued 2")).not.toBeInTheDocument();
-    expect(screen.getByText("Pre-bid optional")).toBeInTheDocument();
-  });
-
-  it("submits a queued bid once the viewer's turn arrives", async () => {
+  it("does not render or queue a bid before the viewer's turn", () => {
     const onBid = vi.fn();
     const waiting = biddingState({
       bidTurn: 1,
@@ -195,12 +156,9 @@ describe("BiddingDial", () => {
     });
     const { rerender } = render(<BiddingDial state={waiting} onBid={onBid} />);
 
-    const input = screen.getByRole("textbox", { name: "Selected bid" });
-    fireEvent.focus(input);
-    fireEvent.change(input, { target: { value: "2" } });
-    fireEvent.click(screen.getByRole("button", { name: "Queue bid" }));
-
-    expect(screen.getByText("Queued 2")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Bidding controls" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Pre-bid" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Queue bid" })).not.toBeInTheDocument();
 
     rerender(
       <BiddingDial
@@ -212,7 +170,9 @@ describe("BiddingDial", () => {
       />,
     );
 
-    await waitFor(() => expect(onBid).toHaveBeenCalledWith(2));
+    expect(onBid).not.toHaveBeenCalled();
+    expect(screen.getByRole("heading", { name: "Your bid" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Place bid" })).not.toBeDisabled();
   });
 
   it("closes after the viewer places a bid", () => {

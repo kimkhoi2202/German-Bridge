@@ -196,6 +196,14 @@ describe("seatPos", () => {
     expect(container.querySelector(".gb-center-meta")).not.toBeInTheDocument();
   });
 
+  it("does not mount the bid dock while another player is bidding", () => {
+    const { container } = render(
+      <TableView state={tableState({ phase: "bidding", bidTurn: 1, bids: [null, null, 0] })} />,
+    );
+
+    expect(container.querySelector(".gb-bid-stack")).not.toBeInTheDocument();
+  });
+
   it("shows the AI bid recommendation below the bidding controls", () => {
     const { container } = render(
       <TableView
