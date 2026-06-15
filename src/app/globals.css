@@ -3058,6 +3058,8 @@ input:focus-visible {
 }
 
 .gb-bid-stack {
+  --gb-bid-stack-gap: clamp(16px, 2.5dvh, 26px);
+
   position: absolute;
   z-index: 20;
   top: clamp(232px, 42%, calc(100% - var(--hero-stack) - 166px));
@@ -3066,7 +3068,7 @@ input:focus-visible {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: clamp(16px, 2.5dvh, 26px);
+  gap: var(--gb-bid-stack-gap);
   pointer-events: none;
   transform: translateY(-50%);
 }
@@ -4381,8 +4383,10 @@ input:focus-visible {
 
 @media (min-width: 981px) {
   .gb-bid-stack {
+    --gb-bid-stack-gap: 7px;
+
     top: clamp(260px, 42%, calc(100% - var(--hero-stack) - 92px));
-    gap: 0;
+    gap: var(--gb-bid-stack-gap);
   }
 
   .gb-bid-stack .gb-table-dock,
@@ -4405,7 +4409,7 @@ input:focus-visible {
     width: max-content;
     display: grid;
     justify-items: center;
-    gap: 7px;
+    gap: var(--gb-bid-stack-gap);
   }
 
   .gb-bid-mobile-phase-label {
@@ -7159,11 +7163,13 @@ input:focus-visible {
   }
 
   .gb-bid-stack {
+    --gb-bid-stack-gap: 6px;
+
     top: clamp(70px, 18dvh, 84px);
     right: 24px;
     bottom: auto;
     left: 24px;
-    gap: 6px;
+    gap: var(--gb-bid-stack-gap);
     transform: none;
   }
 }
@@ -7523,11 +7529,13 @@ input:focus-visible {
   }
 
   .gb-bid-stack {
+    --gb-bid-stack-gap: 7px;
+
     top: clamp(216px, 45%, calc(100% - 220px));
     right: 10px;
     bottom: auto;
     left: 10px;
-    gap: 0;
+    gap: var(--gb-bid-stack-gap);
     transform: translateY(-50%);
   }
 
@@ -7767,7 +7775,7 @@ input:focus-visible {
     width: max-content;
     display: grid;
     justify-items: center;
-    gap: 7px;
+    gap: var(--gb-bid-stack-gap);
   }
 
   .gb-bid-mobile-phase-label {
