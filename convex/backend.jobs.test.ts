@@ -682,6 +682,80 @@ describe("Convex backend game jobs", () => {
     }
   });
 
+  it("plays a timed-out human card turn through the full-depth champion worker", async () => {
+    vi.stubEnv("CHAMPION_BOT_WORKER_URL", "https://champion-worker.test/decide");
+    vi.stubEnv("CHAMPION_BOT_WORKER_SECRET", "test-worker-secret");
+    vi.stubEnv("CHAMPION_FULL_STRENGTH_THINK_MS", "1000");
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) =>
+      championWorkerResponseFromRequest(init)
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    try {
+      const t = convexTest({ schema, modules }) as TestHarness;
+      const player = await authedClient(t, "qa_human_timeout");
+
+      const room = await player.mutation(api.rooms.create, {
+        playerCount: 4,
+        decks: 2,
+        tricksPerHand: 2,
+        botMood: "champion",
+      });
+      await player.mutation(api.rooms.start, { gameId: room.gameId, botMood: "champion" });
+
+      await t.run(async (ctx) => {
+        const game = await ctx.db.get(room.gameId);
+        const stateDoc = await ctx.db
+          .query("gameStates")
+          .withIndex("by_gameId", (q) => q.eq("gameId", room.gameId))
+          .unique();
+        if (!game || !stateDoc) throw new Error("Missing game");
+        const state = stateDoc.state as GameState;
+        await ctx.db.patch(room.gameId, { updatedAt: Date.now() - 31_000 });
+        await ctx.db.patch(stateDoc._id, {
+          state: {
+            ...state,
+            phase: "playing",
+            turnIdx: 0,
+            leadIdx: 0,
+            trickWinner: null,
+            currentTrick: [],
+            bids: state.players.map(() => 0),
+          },
+        });
+      });
+
+      const before = await player.query(api.games.watch, { gameId: room.gameId });
+      expect(before.state?.phase).toBe("playing");
+      expect(before.state?.turnIdx).toBe(0);
+      expect(before.legalCardKeys.length).toBeGreaterThan(0);
+
+      const result = await player.action(api.games.playTimedOutHumanTurn, {
+        gameId: room.gameId,
+        expectedSequence: before.game.sequence,
+      });
+
+      expect(result.status).toBe("applied");
+      if (result.status !== "applied") throw new Error("Expected timed-out turn to apply");
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body ?? "{}")) as {
+        searchProfile?: string;
+        state?: GameState;
+      };
+      expect(body.searchProfile).toBe("full-depth");
+      expect(body.state?.players[0]?.isHuman).toBe(true);
+      expect(body.state?.players[0]?.personality).toBe("champion_full");
+
+      const after = await player.query(api.games.watch, { gameId: room.gameId });
+      expect(after.game.sequence).toBeGreaterThan(before.game.sequence);
+      expect(after.state?.currentTrick[0]?.playerIdx).toBe(0);
+      expect(after.state?.currentTrick[0]?.card.key).toBe(result.cardKey);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("auto-joins shared setup room links into the next open seat", async () => {
     const t = convexTest({ schema, modules }) as TestHarness;
     const host = await authedClient(t, "qa_link_host");

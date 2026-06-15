@@ -64,6 +64,7 @@ import {
 } from "./lib/gameEngine";
 import { requireUserId } from "./lib/users";
 import { internal } from "./_generated/api";
+import { HUMAN_PLAY_TIMEOUT_MS } from "../src/lib/turnTimeout";
 
 const DEFAULT_GPT_BRIDGE_MAX_OUTPUT_TOKENS = 1024;
 const DEFAULT_GPT_BRIDGE_MAX_ATTEMPTS = 3;
@@ -181,6 +182,39 @@ type HumanRecommendationResult =
       reason: string;
       sequence: number;
       phase: "bidding" | "playing";
+    };
+
+type TimedOutHumanTurnClaim =
+  | {
+      status: "ready";
+      gameId: Id<"games">;
+      sequence: number;
+      seatIdx: number;
+      state: GameState;
+    }
+  | {
+      status: "not_active" | "not_your_turn" | "not_stale" | "in_flight";
+      reason: string;
+      sequence: number;
+    };
+
+type TimedOutHumanTurnResult =
+  | {
+      status: "applied";
+      sequence: number;
+      seatIdx: number;
+      cardKey: string;
+    }
+  | {
+      status: "not_active" | "not_your_turn" | "not_stale" | "in_flight";
+      reason: string;
+      sequence: number;
+    }
+  | {
+      status: "error";
+      reason: string;
+      sequence: number;
+      phase: "playing";
     };
 
 function winnerSeat(scores: number[]) {
@@ -907,6 +941,224 @@ export const recommendHumanTurn = action({
       reason: "Worker returned the wrong recommendation phase",
       sequence: input.sequence,
       phase: input.phase,
+    };
+  },
+});
+
+export const claimTimedOutHumanTurn = internalMutation({
+  args: {
+    gameId: v.id("games"),
+    expectedSequence: v.number(),
+  },
+  handler: async (ctx, args): Promise<TimedOutHumanTurnClaim> => {
+    const userId = await requireUserId(ctx);
+    const game = await getGameOrThrow(ctx, args.gameId);
+    await requireParticipant(ctx, game._id, userId);
+
+    if (game.status !== "active" || game.sequence !== args.expectedSequence) {
+      return {
+        status: "not_active" as const,
+        reason: "Turn changed",
+        sequence: game.sequence,
+      };
+    }
+
+    const state = await getStateOrThrow(ctx, game._id);
+    if (
+      state.phase !== "playing" ||
+      state.trickWinner != null ||
+      state.players[state.turnIdx]?.isHuman !== true
+    ) {
+      return {
+        status: "not_your_turn" as const,
+        reason: "No human card turn is waiting",
+        sequence: game.sequence,
+      };
+    }
+
+    const now = Date.now();
+    if (now - game.updatedAt < HUMAN_PLAY_TIMEOUT_MS) {
+      return {
+        status: "not_stale" as const,
+        reason: "Human turn has not timed out",
+        sequence: game.sequence,
+      };
+    }
+
+    const existingLock = await ctx.db
+      .query("botTurnLocks")
+      .withIndex("by_gameId_and_sequence", (q) => q.eq("gameId", game._id).eq("sequence", game.sequence))
+      .first();
+    if (existingLock && existingLock.expiresAt > now) {
+      return {
+        status: "in_flight" as const,
+        reason: "Timed out turn is already being played",
+        sequence: game.sequence,
+      };
+    }
+
+    const staleLocks = await ctx.db
+      .query("botTurnLocks")
+      .withIndex("by_gameId", (q) => q.eq("gameId", game._id))
+      .take(16);
+    for (const lock of staleLocks) {
+      if (lock._id !== existingLock?._id && lock.expiresAt <= now) {
+        await ctx.db.delete(lock._id);
+      }
+    }
+
+    const lockFields = {
+      gameId: game._id,
+      sequence: game.sequence,
+      seatIdx: state.turnIdx,
+      phase: "playing" as const,
+      lockedAt: now,
+      expiresAt: now + botTurnLockTtlMs(),
+      attempt: 1,
+    };
+    if (existingLock) {
+      await ctx.db.patch(existingLock._id, lockFields);
+    } else {
+      await ctx.db.insert("botTurnLocks", lockFields);
+    }
+
+    return {
+      status: "ready" as const,
+      gameId: game._id,
+      sequence: game.sequence,
+      seatIdx: state.turnIdx,
+      state,
+    };
+  },
+});
+
+export const applyTimedOutHumanTurn = internalMutation({
+  args: {
+    gameId: v.id("games"),
+    expectedSequence: v.number(),
+    decision: championWorkerDecisionValidator,
+  },
+  handler: async (ctx, args): Promise<TimedOutHumanTurnResult | null> => {
+    const game = await getGameOrThrow(ctx, args.gameId);
+    if (game.status !== "active" || game.sequence !== args.expectedSequence) return null;
+
+    let state = await getStateOrThrow(ctx, game._id);
+    if (
+      state.phase !== "playing" ||
+      state.trickWinner != null ||
+      state.players[state.turnIdx]?.isHuman !== true
+    ) {
+      return null;
+    }
+    if (Date.now() - game.updatedAt < HUMAN_PLAY_TIMEOUT_MS) {
+      return {
+        status: "not_stale" as const,
+        reason: "Human turn has not timed out",
+        sequence: game.sequence,
+      };
+    }
+
+    const decision = args.decision as ChampionWorkerDecision;
+    if (decision.kind !== "card") {
+      throw new Error("champion_worker_decision_phase_mismatch");
+    }
+
+    const seatIdx = state.turnIdx;
+    if (!legalCardKeys(state, seatIdx).includes(decision.cardKey)) {
+      throw new Error(`champion_worker_illegal_card:${decision.cardKey}`);
+    }
+    const card = findCardInSeatHand(state, seatIdx, decision.cardKey);
+    if (!card) throw new Error(`champion_worker_card_not_in_hand:${decision.cardKey}`);
+
+    const observation = createObservation(state, seatIdx);
+    state = applyPlayCard(state, seatIdx, card);
+    await writeGameState(ctx, game._id, state);
+    const sequence = await appendEvent(ctx, game, {
+      type: "play",
+      seatIdx,
+      payload: {
+        card,
+        bot: true,
+        humanTimeout: true,
+        fullStrengthChampion: true,
+        telemetry: decision.telemetry ?? null,
+      },
+    });
+    await appendAiDecisionTrace(ctx, {
+      gameId: game._id,
+      sequence,
+      seatIdx,
+      phase: "playing",
+      round: observation.round,
+      trickIdx: observation.trickIdx,
+      decision: decision.trace,
+      observation,
+    });
+    await deleteBotTurnLocks(ctx, game._id, args.expectedSequence);
+    await scheduleNext(ctx, game._id, state, sequence);
+    return {
+      status: "applied" as const,
+      sequence,
+      seatIdx,
+      cardKey: card.key,
+    };
+  },
+});
+
+export const playTimedOutHumanTurn = action({
+  args: {
+    gameId: v.id("games"),
+    expectedSequence: v.number(),
+  },
+  handler: async (ctx, args): Promise<TimedOutHumanTurnResult> => {
+    const claim: TimedOutHumanTurnClaim = await ctx.runMutation(
+      internal.games.claimTimedOutHumanTurn,
+      args,
+    );
+
+    if (claim.status !== "ready") return claim;
+
+    let decision: ChampionWorkerDecision;
+    try {
+      decision = await requestChampionWorkerTurn({
+        gameId: claim.gameId,
+        expectedSequence: claim.sequence,
+        state: stateForHumanChampionRecommendation(claim.state, claim.seatIdx),
+      });
+    } catch (error) {
+      await ctx.runMutation(internal.games.releaseBotTurnLock, {
+        gameId: claim.gameId,
+        expectedSequence: claim.sequence,
+      });
+      return {
+        status: "error" as const,
+        reason: shortFailureReason(error),
+        sequence: claim.sequence,
+        phase: "playing" as const,
+      };
+    }
+
+    try {
+      const applied: TimedOutHumanTurnResult | null = await ctx.runMutation(
+        internal.games.applyTimedOutHumanTurn,
+        {
+          gameId: claim.gameId,
+          expectedSequence: claim.sequence,
+          decision,
+        },
+      );
+      if (applied) return applied;
+    } finally {
+      await ctx.runMutation(internal.games.releaseBotTurnLock, {
+        gameId: claim.gameId,
+        expectedSequence: claim.sequence,
+      });
+    }
+
+    return {
+      status: "not_active" as const,
+      reason: "Turn changed",
+      sequence: claim.sequence,
     };
   },
 });

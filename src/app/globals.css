@@ -3536,6 +3536,7 @@ input:focus-visible {
 
 .gb-seat-id,
 .gb-hero-meta {
+  position: relative;
   max-width: 100%;
   display: flex;
   align-items: center;
@@ -3554,6 +3555,45 @@ input:focus-visible {
     border-color 160ms var(--ease-out-quart),
     box-shadow 160ms var(--ease-out-quart),
     color 160ms var(--ease-out-quart);
+}
+
+.gb-turn-timer {
+  position: absolute;
+  right: 10px;
+  bottom: 5px;
+  left: 10px;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: oklch(0.08 0.018 158 / 0.48);
+  box-shadow:
+    0 1px 0 oklch(1 0 0 / 0.08) inset,
+    0 0 0 1px oklch(1 0 0 / 0.06);
+  transform: translateY(50%);
+}
+
+.gb-turn-timer-fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, oklch(0.76 0.13 142), oklch(0.88 0.11 88));
+  box-shadow: 0 0 9px oklch(0.82 0.13 110 / 0.46);
+  transform-origin: left center;
+  transition:
+    transform 120ms linear,
+    background 160ms var(--ease-out-quart),
+    box-shadow 160ms var(--ease-out-quart);
+}
+
+.gb-turn-timer.is-low .gb-turn-timer-fill {
+  background: linear-gradient(90deg, oklch(0.86 0.12 78), oklch(0.72 0.17 38));
+  box-shadow: 0 0 10px oklch(0.72 0.17 38 / 0.54);
+}
+
+.gb-turn-timer.is-expired .gb-turn-timer-fill {
+  background: oklch(0.66 0.18 30);
+  box-shadow: none;
 }
 
 .gb-seat-id .gb-seat-info {
@@ -7666,7 +7706,7 @@ input:focus-visible {
   .gb-seat-id {
     max-width: 100%;
     gap: 5px;
-    padding: 6px 8px;
+    padding: 6px 8px 7px;
     border-radius: 10px;
     justify-content: center;
     text-align: center;
@@ -8134,7 +8174,7 @@ input:focus-visible {
     gap: 4px;
     justify-content: center;
     border-radius: 10px;
-    padding: 4px 7px;
+    padding: 4px 7px 6px;
     text-align: center;
     overflow: hidden;
   }

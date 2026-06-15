@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { humanSeatPos, seatPos } from "./tableLayout";
 import {
@@ -24,6 +24,7 @@ vi.mock("./BiddingDial", () => ({
 }));
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -408,6 +409,57 @@ describe("seatPos", () => {
     fireEvent.click(card);
 
     expect(handlePlay).toHaveBeenCalledWith(aceSpades);
+  });
+
+  it("shows a countdown bar and invokes the timeout handler on a human card turn", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+    const handleTimeout = vi.fn();
+    render(
+      <TableView
+        state={tableState({ hands: [[kingHearts, aceSpades]], turnIdx: 0 })}
+        turnStartedAtMs={0}
+        turnTimerKey="turn-1"
+        turnTimeoutMs={1000}
+        onHumanPlayTimeout={handleTimeout}
+      />,
+    );
+
+    expect(screen.getByRole("progressbar", { name: "Turn timer" })).toHaveAttribute(
+      "aria-valuenow",
+      "1000",
+    );
+
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+
+    expect(handleTimeout).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("progressbar", { name: "Turn timer" })).toHaveAttribute(
+      "aria-valuenow",
+      "0",
+    );
+  });
+
+  it("does not show the countdown bar for bot card turns", () => {
+    render(
+      <TableView
+        state={tableState({
+          turnIdx: 1,
+          players: [
+            players[0]!,
+            { ...players[1]!, isHuman: false },
+            players[2]!,
+          ],
+        })}
+        turnStartedAtMs={0}
+        turnTimerKey="turn-1"
+        turnTimeoutMs={1000}
+        onHumanPlayTimeout={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByRole("progressbar", { name: "Turn timer" })).not.toBeInTheDocument();
   });
 
   it("marks every equivalent AI-recommended card in the human hand", () => {

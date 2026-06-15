@@ -2,15 +2,15 @@
 
 import { useQuery } from "convex/react";
 import { useState } from "react";
-import { api } from "../../../convex/_generated/api";
-import type { Id } from "../../../convex/_generated/dataModel";
+import { api } from "../../../../convex/_generated/api";
+import type { Id } from "../../../../convex/_generated/dataModel";
 import { AuthGate } from "@/components/AuthGate";
 import { Avatar } from "@/components/Avatar";
 import { TallyTable } from "@/components/Tally";
 import { cumulativeScores, type GameState } from "@/lib/game";
 import { finiteNumber, sanitizePlayerName } from "@/lib/hardening";
 import { formatHandLadder } from "@/lib/matchLabels";
-import { useGameViewportLock } from "../useGameViewportLock";
+import { useGameViewportLock } from "../../useGameViewportLock";
 
 export default function HistoryPage() {
   return (

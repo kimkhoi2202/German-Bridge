@@ -16,7 +16,7 @@ import {
   User01,
   Users01,
 } from "@untitledui/icons";
-import { api } from "../../../convex/_generated/api";
+import { api } from "../../../../convex/_generated/api";
 import { AuthGate } from "@/components/AuthGate";
 import { Avatar } from "@/components/base/avatar/avatar";
 import { Badge } from "@/components/base/badges/badges";
@@ -28,7 +28,7 @@ import { useBoundedNumberInput } from "@/components/useBoundedNumberInput";
 import { botMoodForFrontend, getBotMoodOptions, type ActiveBotMood } from "@/lib/botOptions";
 import { MAX_DECKS, maxTricks } from "@/lib/cards";
 import { useSettings, type CardBack, type TableLayout, type Theme } from "@/store/settings";
-import { useGameViewportLock } from "../useGameViewportLock";
+import { useGameViewportLock } from "../../useGameViewportLock";
 
 type SettingsDraft = {
   theme: Theme;
