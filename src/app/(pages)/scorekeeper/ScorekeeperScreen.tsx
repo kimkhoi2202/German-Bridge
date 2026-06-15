@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { Doc } from "../../../convex/_generated/dataModel";
+import type { Doc } from "../../../../convex/_generated/dataModel";
 import { Button } from "@/components/base/buttons/button";
 import { Icon } from "@/components/Icon";
 import { maxTricks } from "@/lib/cards";

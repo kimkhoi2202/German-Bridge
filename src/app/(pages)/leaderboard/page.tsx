@@ -1,13 +1,13 @@
 "use client";
 
 import { usePaginatedQuery } from "convex/react";
-import { api } from "../../../convex/_generated/api";
+import { api } from "../../../../convex/_generated/api";
 import { AuthGate } from "@/components/AuthGate";
 import { Avatar } from "@/components/Avatar";
 import { Button } from "@/components/base/buttons/button";
 import { Icon } from "@/components/Icon";
 import { RatingBadge } from "@/components/RatingBadge";
-import { useGameViewportLock } from "../useGameViewportLock";
+import { useGameViewportLock } from "../../useGameViewportLock";
 
 const PAGE_SIZE = 50;
 

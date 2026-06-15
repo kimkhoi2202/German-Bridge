@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import type { Doc } from "../../../convex/_generated/dataModel";
+import type { Doc } from "../../../../convex/_generated/dataModel";
 import { ScorekeeperScreen, type ScorekeeperPayload } from "./ScorekeeperScreen";
 
 function docId(value: string) {

@@ -3,10 +3,10 @@
 import { useQuery } from "convex/react";
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
-import { api } from "../../../convex/_generated/api";
+import { api } from "../../../../convex/_generated/api";
 import { AuthGate } from "@/components/AuthGate";
 import { Button } from "@/components/base/buttons/button";
-import { useGameViewportLock } from "../useGameViewportLock";
+import { useGameViewportLock } from "../../useGameViewportLock";
 
 export default function PlayIndexPage() {
   return (

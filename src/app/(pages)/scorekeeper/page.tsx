@@ -1,9 +1,9 @@
 "use client";
 
 import { useMutation, useQuery } from "convex/react";
-import { api } from "../../../convex/_generated/api";
+import { api } from "../../../../convex/_generated/api";
 import { AuthGate } from "@/components/AuthGate";
-import { useGameViewportLock } from "../useGameViewportLock";
+import { useGameViewportLock } from "../../useGameViewportLock";
 import { ScorekeeperScreen, type ScorekeeperPayload } from "./ScorekeeperScreen";
 
 export default function ScorekeeperPage() {

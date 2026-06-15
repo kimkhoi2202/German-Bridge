@@ -1,0 +1,1 @@
+export const HUMAN_PLAY_TIMEOUT_MS = 30_000;

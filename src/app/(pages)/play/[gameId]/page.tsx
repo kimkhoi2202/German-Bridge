@@ -3,8 +3,8 @@
 import { useAction, useMutation, useQuery } from "convex/react";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api } from "../../../../convex/_generated/api";
-import type { Id } from "../../../../convex/_generated/dataModel";
+import { api } from "../../../../../convex/_generated/api";
+import type { Id } from "../../../../../convex/_generated/dataModel";
 import { AuthGate } from "@/components/AuthGate";
 import { botMoodForFrontend, getBotMoodOptions, type ActiveBotMood } from "@/lib/botOptions";
 import { SUIT_NAME, type Card } from "@/lib/cards";
@@ -18,7 +18,7 @@ import { TableView } from "../Table";
 import { RoundSummary } from "../RoundSummary";
 import { MatchEnd } from "../MatchEnd";
 import { TrickBanner } from "../TrickBanner";
-import { useGameViewportLock } from "../../useGameViewportLock";
+import { useGameViewportLock } from "../../../useGameViewportLock";
 import { useSettings } from "@/store/settings";
 import {
   canKeepPreMoveIntent,
@@ -262,6 +262,7 @@ function LiveGameContent() {
   const randomizeSeats = useMutation(api.rooms.randomizeSeats);
   const endRoom = useMutation(api.rooms.end);
   const recommendHumanTurn = useAction(api.games.recommendHumanTurn);
+  const playTimedOutHumanTurn = useAction(api.games.playTimedOutHumanTurn);
   const placeBid = useMutation(api.games.placeBid);
   const playCard = useMutation(api.games.playCard);
   const advanceRound = useMutation(api.games.advanceRound);
@@ -274,6 +275,7 @@ function LiveGameContent() {
   const [pendingAdvance, setPendingAdvance] = useState(false);
   const [pendingRandomizeSeats, setPendingRandomizeSeats] = useState(false);
   const [pendingPlayCardKey, setPendingPlayCardKey] = useState<string | null>(null);
+  const [timeoutAutoPlaySequence, setTimeoutAutoPlaySequence] = useState<number | null>(null);
   const [optimisticState, setOptimisticState] = useState<GameState | null>(null);
   const [preMoveCardKey, setPreMoveCardKey] = useState<string | null>(null);
   const [aiRecommendation, setAiRecommendation] = useState<AiDebugRecommendation | null>(null);
@@ -379,6 +381,13 @@ function LiveGameContent() {
       setOptimisticState(null);
     }
   }, [data?.game.sequence]);
+
+  useEffect(() => {
+    if (timeoutAutoPlaySequence == null) return;
+    if (data?.game.sequence !== timeoutAutoPlaySequence) {
+      setTimeoutAutoPlaySequence(null);
+    }
+  }, [data?.game.sequence, timeoutAutoPlaySequence]);
 
   const seats = useMemo(() => {
     if (!data) return [];
@@ -524,6 +533,32 @@ function LiveGameContent() {
       setError(err instanceof Error ? err.message : "Action failed");
     }
   }, [data?.game.sequence, data?.legalCardKeys, data?.state, gameId, playCard]);
+
+  const handleHumanPlayTimeout = useCallback(async () => {
+    const sequence = data?.game.sequence;
+    const state = data?.state;
+    if (
+      sequence == null ||
+      !state ||
+      state.phase !== "playing" ||
+      state.trickWinner != null ||
+      state.players[state.turnIdx]?.isHuman !== true
+    ) {
+      return;
+    }
+
+    setTimeoutAutoPlaySequence(sequence);
+    setError(null);
+    try {
+      const result = await playTimedOutHumanTurn({ gameId, expectedSequence: sequence });
+      if (result.status !== "applied") {
+        setTimeoutAutoPlaySequence((current) => (current === sequence ? null : current));
+      }
+    } catch (err) {
+      setTimeoutAutoPlaySequence((current) => (current === sequence ? null : current));
+      setError(err instanceof Error ? err.message : "Action failed");
+    }
+  }, [data?.game.sequence, data?.state, gameId, playTimedOutHumanTurn]);
 
   function handlePreMoveCard(card: Card | null) {
     if (!card) {
@@ -788,6 +823,7 @@ function LiveGameContent() {
   }
 
   const visibleState = optimisticState ?? data.state;
+  const timeoutAutoPlayPending = timeoutAutoPlaySequence === data.game.sequence;
 
   return (
     <div className="gb-play-screen relative" data-cardback={cardBack} data-layout={layout}>
@@ -796,11 +832,16 @@ function LiveGameContent() {
         onBid={handleBid}
         onPlay={handlePlayCard}
         onPreMove={handlePreMoveCard}
-        cardPlayDisabled={pendingPlayCardKey != null}
+        cardPlayDisabled={pendingPlayCardKey != null || timeoutAutoPlayPending}
         bidSubmitting={pendingBid}
         preMoveCardKey={preMoveCardKey}
         ratingsBySeat={tableRatingsBySeat}
         aiRecommendation={aiRecommendation}
+        turnStartedAtMs={data.game.updatedAt}
+        turnTimerKey={String(data.game.sequence)}
+        turnTimeoutDisabled={pendingPlayCardKey != null}
+        turnTimeoutPending={timeoutAutoPlayPending}
+        onHumanPlayTimeout={handleHumanPlayTimeout}
         onAbandon={() => run(async () => {
           await endRoom({ gameId });
           router.push("/");

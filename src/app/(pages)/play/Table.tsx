@@ -27,6 +27,7 @@ import { cumulativeScores, type GameState, type PlayLogEntry } from "@/lib/game"
 import { resolveTrick } from "@/lib/trick";
 import { formatCurrentHand } from "@/lib/matchLabels";
 import { easeOutQuart, exitTransition, stateTransition } from "@/lib/uiMotion";
+import { HUMAN_PLAY_TIMEOUT_MS } from "@/lib/turnTimeout";
 import { BiddingDial } from "./BiddingDial";
 import { humanSeatPos, seatDensity, seatPos } from "./tableLayout";
 import type { AiDebugRecommendation } from "./aiRecommendation";
@@ -81,6 +82,7 @@ export const TRICK_COLLECT_SETTLE_DELAY_MS = 500;
 export const CARD_PLAY_SETTLE_PAUSE_MS = 140;
 const CARD_PLAY_MIN_FLIGHT_SECONDS = 0.62;
 const CARD_PLAY_MAX_FLIGHT_SECONDS = 0.86;
+const TURN_TIMER_TICK_MS = 100;
 
 type CurrentTrickPlay = {
   playerIdx: number;
@@ -175,6 +177,73 @@ function usePrimaryTapPreMove() {
   return isPrimaryTapPreMove;
 }
 
+function useHumanPlayTurnTimer({
+  active,
+  disabled,
+  startedAtMs,
+  timeoutMs,
+  turnKey,
+  onTimeout,
+}: {
+  active: boolean;
+  disabled: boolean;
+  startedAtMs: number | null;
+  timeoutMs: number;
+  turnKey: string | null;
+  onTimeout?: () => void | Promise<void>;
+}) {
+  const [remainingMs, setRemainingMs] = useState(timeoutMs);
+  const [timedOutTurnKey, setTimedOutTurnKey] = useState<string | null>(null);
+  const firedTurnKeyRef = useRef<string | null>(null);
+  const localStartedAtRef = useRef<{ key: string; startedAt: number } | null>(null);
+  const onTimeoutRef = useRef(onTimeout);
+
+  useEffect(() => {
+    onTimeoutRef.current = onTimeout;
+  }, [onTimeout]);
+
+  useEffect(() => {
+    if (!active || disabled || !turnKey) {
+      setRemainingMs(timeoutMs);
+      setTimedOutTurnKey(null);
+      return;
+    }
+
+    const fallbackStartedAt =
+      localStartedAtRef.current?.key === turnKey
+        ? localStartedAtRef.current.startedAt
+        : Date.now();
+    if (localStartedAtRef.current?.key !== turnKey) {
+      localStartedAtRef.current = { key: turnKey, startedAt: fallbackStartedAt };
+    }
+
+    const startedAt = startedAtMs ?? fallbackStartedAt;
+    const update = () => {
+      const nextRemainingMs = Math.max(0, timeoutMs - (Date.now() - startedAt));
+      setRemainingMs(nextRemainingMs);
+
+      if (nextRemainingMs > 0 || firedTurnKeyRef.current === turnKey) return;
+      firedTurnKeyRef.current = turnKey;
+      setTimedOutTurnKey(turnKey);
+      void Promise.resolve(onTimeoutRef.current?.()).catch(() => {
+        // Timeout actions are best-effort; the caller owns user-facing errors.
+      });
+    };
+
+    update();
+    const interval = window.setInterval(update, TURN_TIMER_TICK_MS);
+    return () => window.clearInterval(interval);
+  }, [active, disabled, startedAtMs, timeoutMs, turnKey]);
+
+  const safeTimeoutMs = Math.max(1, timeoutMs);
+  return {
+    active: active && !disabled && turnKey != null,
+    hasTimedOut: turnKey != null && timedOutTurnKey === turnKey,
+    progress: clamp(remainingMs / safeTimeoutMs, 0, 1),
+    remainingMs,
+  };
+}
+
 export function cardFlightCompletionHoldMs(flightDurationSeconds: number, landingImpact: boolean) {
   void flightDurationSeconds;
   if (!landingImpact) return 0;
@@ -249,6 +318,12 @@ export function TableView({
   preMoveCardKey = null,
   ratingsBySeat = null,
   aiRecommendation = null,
+  turnStartedAtMs = null,
+  turnTimerKey = null,
+  turnTimeoutMs = HUMAN_PLAY_TIMEOUT_MS,
+  turnTimeoutDisabled = false,
+  turnTimeoutPending = false,
+  onHumanPlayTimeout,
 }: {
   state?: GameState | null;
   onPlay?: (card: Card) => void;
@@ -260,6 +335,12 @@ export function TableView({
   preMoveCardKey?: string | null;
   ratingsBySeat?: Record<string, SeatRating> | null;
   aiRecommendation?: AiDebugRecommendation | null;
+  turnStartedAtMs?: number | null;
+  turnTimerKey?: string | null;
+  turnTimeoutMs?: number;
+  turnTimeoutDisabled?: boolean;
+  turnTimeoutPending?: boolean;
+  onHumanPlayTimeout?: () => void | Promise<void>;
 }) {
   const router = useRouter();
   const localState = useMatch((s) => s.state);
@@ -784,6 +865,32 @@ export function TableView({
     state,
   ]);
 
+  const activeHumanPlaySeatIdx =
+    state?.phase === "playing" &&
+    state.trickWinner == null &&
+    state.players[state.turnIdx]?.isHuman === true
+      ? state.turnIdx
+      : null;
+  const activeHumanPlayTurnKey =
+    state && activeHumanPlaySeatIdx != null
+      ? turnTimerKey ??
+        [
+          state.round,
+          state.trickIdx,
+          activeHumanPlaySeatIdx,
+          state.currentTrick.length,
+          state.playLog.length,
+        ].join(":")
+      : null;
+  const turnTimer = useHumanPlayTurnTimer({
+    active: activeHumanPlaySeatIdx != null,
+    disabled: turnTimeoutDisabled,
+    startedAtMs: turnStartedAtMs,
+    timeoutMs: turnTimeoutMs,
+    turnKey: activeHumanPlayTurnKey,
+    onTimeout: onHumanPlayTimeout,
+  });
+
   if (!state) return null;
 
   const trumpSuit = state.trumpCard?.s ?? null;
@@ -836,6 +943,33 @@ export function TableView({
   );
   const tablePlayers = `${state.players.length} player${state.players.length === 1 ? "" : "s"}`;
   const tableDecks = `${state.decks} deck${state.decks === 1 ? "" : "s"}`;
+  const renderTurnTimer = (seatIdx: number) => {
+    const visible =
+      activeHumanPlaySeatIdx === seatIdx &&
+      (turnTimer.active || turnTimer.hasTimedOut || turnTimeoutPending);
+    if (!visible) return null;
+
+    const progress = turnTimeoutPending ? 0 : turnTimer.progress;
+    const remainingMs = turnTimeoutPending ? 0 : turnTimer.remainingMs;
+    const remainingSeconds = Math.max(0, Math.ceil(remainingMs / 1000));
+    return (
+      <div
+        className={
+          "gb-turn-timer" +
+          (progress <= 0.25 ? " is-low" : "") +
+          (turnTimeoutPending || turnTimer.hasTimedOut ? " is-expired" : "")
+        }
+        role="progressbar"
+        aria-label="Turn timer"
+        aria-valuemin={0}
+        aria-valuemax={turnTimeoutMs}
+        aria-valuenow={Math.max(0, Math.round(remainingMs))}
+        aria-valuetext={`${remainingSeconds} seconds remaining`}
+      >
+        <span className="gb-turn-timer-fill" style={{ transform: `scaleX(${progress})` }} />
+      </div>
+    );
+  };
 
   const totalBid = state.bids.filter((b) => b != null).reduce<number>((a, b) => a + (b ?? 0), 0);
   const showBidOnlyScores =
@@ -1145,6 +1279,7 @@ export function TableView({
                         D
                       </div>
                     )}
+                    {renderTurnTimer(i)}
                   </div>
                 </div>
               );
@@ -1173,6 +1308,7 @@ export function TableView({
                   </div>
                 </div>
                 {state.dealerIdx === 0 && <div className="gb-dealer-chip">D</div>}
+                {renderTurnTimer(0)}
               </div>
             </div>
           </div>
